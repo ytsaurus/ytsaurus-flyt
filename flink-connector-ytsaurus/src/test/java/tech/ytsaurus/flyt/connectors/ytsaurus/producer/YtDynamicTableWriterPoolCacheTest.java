@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
+import tech.ytsaurus.client.YTsaurusClient;
 import tech.ytsaurus.flyt.locks.noop.NoopLocksProvider;
 import tech.ytsaurus.ysontree.YTreeTextSerializer;
 
@@ -52,7 +53,7 @@ class YtDynamicTableWriterPoolCacheTest {
         return Mockito.spy(YtDynamicTableWriterPool.builder()
                 .cacheTtl(ttl)
                 .cacheTicker(ticker)
-                .clientSupplier(() -> null)
+                .client(Mockito.mock(YTsaurusClient.class))
                 .ytConverter(new RowDataToYtListConverters(TimestampFormat.ISO_8601)
                         .createConverter(rowType, YTreeTextSerializer.deserialize(SCHEMA)))
                 .path(ComplexYtPath.builder().basePath("//home/ytsaurus/flink").tableName("tests").build())
