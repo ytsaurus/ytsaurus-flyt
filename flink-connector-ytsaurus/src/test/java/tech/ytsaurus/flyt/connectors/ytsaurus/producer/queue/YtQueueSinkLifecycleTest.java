@@ -2,6 +2,7 @@ package tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import org.apache.flink.formats.common.TimestampFormat;
@@ -20,11 +21,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import tech.ytsaurus.client.ApiServiceTransaction;
-import tech.ytsaurus.client.DefaultSerializationResolver;
 import tech.ytsaurus.client.YTsaurusClient;
 import tech.ytsaurus.client.YTsaurusClientConfig;
+import tech.ytsaurus.client.request.AbstractModifyRowsRequest;
 import tech.ytsaurus.client.request.GetNode;
-import tech.ytsaurus.client.request.ModifyRowsRequest;
 import tech.ytsaurus.client.request.StartTransaction;
 import tech.ytsaurus.core.tables.ColumnValueType;
 import tech.ytsaurus.core.tables.TableSchema;
@@ -34,6 +34,7 @@ import tech.ytsaurus.ysontree.YTreeNode;
 
 import tech.ytsaurus.flyt.connectors.ytsaurus.common.credentials.CredentialsProvider;
 import tech.ytsaurus.flyt.connectors.ytsaurus.common.credentials.OAuthCredentialsConfig;
+import tech.ytsaurus.flyt.connectors.ytsaurus.test.WireRows;
 import tech.ytsaurus.flyt.connectors.ytsaurus.utils.YtUtils;
 import tech.ytsaurus.flyt.formats.yson.YsonRowDataSerializationSchema;
 
@@ -73,7 +74,7 @@ class YtQueueSinkLifecycleTest {
                 .thenReturn(CompletableFuture.completedFuture(queueMetadata()));
         when(client.startTransaction(any(StartTransaction.class)))
                 .thenReturn(CompletableFuture.completedFuture(transaction));
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(transaction.modifyRows(any(AbstractModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(transaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
 
@@ -134,13 +135,13 @@ class YtQueueSinkLifecycleTest {
         harness.processElement(row(1), 0L);
         harness.processElement(row(2), 0L);
         harness.processElement(row(3), 0L);
-        verify(transaction).modifyRows(any(ModifyRowsRequest.Builder.class));
+        verify(transaction).modifyRows(any(AbstractModifyRowsRequest.class));
         verify(transaction, never()).commit();
 
         closeHarness();
 
         verify(client).close();
-        verify(transaction).modifyRows(any(ModifyRowsRequest.Builder.class));
+        verify(transaction).modifyRows(any(AbstractModifyRowsRequest.class));
         verify(transaction, never()).commit();
     }
 
@@ -165,14 +166,16 @@ class YtQueueSinkLifecycleTest {
         }
     }
 
+    @SuppressWarnings("unchecked")
     private void assertWrittenRow(long id) {
-        ArgumentCaptor<ModifyRowsRequest.Builder> captor = ArgumentCaptor.forClass(ModifyRowsRequest.Builder.class);
+        ArgumentCaptor<AbstractModifyRowsRequest<?, ?>> captor =
+                ArgumentCaptor.forClass(AbstractModifyRowsRequest.class);
         verify(transaction).modifyRows(captor.capture());
-        ModifyRowsRequest request = captor.getValue().build();
+        AbstractModifyRowsRequest<?, ?> request = captor.getValue();
         assertThat(request.getPath()).isEqualTo(QUEUE_PATH);
-        request.convertValues(DefaultSerializationResolver.getInstance());
-        assertThat(request.getRows()).hasSize(1);
-        YTreeMapNode written = request.getRows().get(0).toYTreeMap(request.getSchema(), false);
+        List<YTreeMapNode> rows = WireRows.decode(request);
+        assertThat(rows).hasSize(1);
+        YTreeMapNode written = rows.get(0);
         assertThat(written.getLong("id")).isEqualTo(id);
         assertThat(written.getString("name")).isEqualTo("row-" + id);
     }

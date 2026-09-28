@@ -31,13 +31,13 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 import tech.ytsaurus.client.ApiServiceTransaction;
-import tech.ytsaurus.client.DefaultSerializationResolver;
 import tech.ytsaurus.client.YTsaurusClient;
+import tech.ytsaurus.client.request.AbstractModifyRowsRequest;
 import tech.ytsaurus.client.request.Atomicity;
-import tech.ytsaurus.client.request.ModifyRowsRequest;
 import tech.ytsaurus.client.request.StartTransaction;
 import tech.ytsaurus.core.tables.ColumnValueType;
 import tech.ytsaurus.core.tables.TableSchema;
+import tech.ytsaurus.flyt.connectors.ytsaurus.test.WireRows;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -126,7 +126,7 @@ class YtBufferedTransactionWriterTest {
     void commitWaitsForEveryAsyncModificationInTheSameTransaction() throws Exception {
         CompletableFuture<Void> firstAck = new CompletableFuture<>();
         CompletableFuture<Void> secondAck = new CompletableFuture<>();
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class))).thenReturn(firstAck, secondAck);
+        when(transaction.modifyRows(any(AbstractModifyRowsRequest.class))).thenReturn(firstAck, secondAck);
         YtBufferedTransactionWriter writer = newWriter(2, 10, noRetry(), () -> { }, () -> { });
         for (Map<String, ?> row : List.of(row(1), row(2), row(3), row(4))) {
             writer.write(() -> row);
@@ -134,7 +134,7 @@ class YtBufferedTransactionWriterTest {
         writer.flushModifications();
 
         verify(client).startTransaction(any(StartTransaction.class));
-        verify(transaction, times(2)).modifyRows(any(ModifyRowsRequest.Builder.class));
+        verify(transaction, times(2)).modifyRows(any(AbstractModifyRowsRequest.class));
         assertThat(writer.getCommittedRowCount()).isZero();
         assertThat(writer.isBusy()).isTrue();
 
@@ -168,7 +168,7 @@ class YtBufferedTransactionWriterTest {
     }
 
     @Test
-    void retryReplaysPreparedRowsInOneRequestAndCountsEveryFailedAttempt() throws Exception {
+    void retryReplaysPreparedBatchesAndCountsEveryFailedAttempt() throws Exception {
         ApiServiceTransaction firstRetry = newTransaction();
         ApiServiceTransaction secondRetry = newTransaction();
         when(client.startTransaction(any(StartTransaction.class))).thenReturn(
@@ -196,8 +196,8 @@ class YtBufferedTransactionWriterTest {
         assertThat(requests(transaction)).extracting(request -> rowIds(List.of(request)))
                 .containsExactly(List.of(1L, 2L), List.of(3L, 4L), List.of(5L));
         for (ApiServiceTransaction retry : List.of(firstRetry, secondRetry)) {
-            assertThat(requests(retry)).hasSize(1);
-            assertThat(rowIds(requests(retry))).containsExactly(1L, 2L, 3L, 4L, 5L);
+            assertThat(requests(retry)).extracting(request -> rowIds(List.of(request)))
+                    .containsExactly(List.of(1L, 2L), List.of(3L, 4L), List.of(5L));
             verify(retry).commit();
         }
         assertThat(conversions).hasValue(5);
@@ -397,7 +397,7 @@ class YtBufferedTransactionWriterTest {
             writer.closeAsyncTasks();
             assertThat(writer.isBusy()).isTrue();
             assertThat(writer.getCommittedRowCount()).isEqualTo(1);
-            verify(transaction).modifyRows(any(ModifyRowsRequest.Builder.class));
+            verify(transaction).modifyRows(any(AbstractModifyRowsRequest.class));
             verify(transaction).commit();
 
             InOrder shutdown = inOrder(committer, flusher);
@@ -418,7 +418,7 @@ class YtBufferedTransactionWriterTest {
         if (failCommit) {
             when(transaction.commit()).thenThrow(failure);
         } else {
-            when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class))).thenThrow(failure);
+            when(transaction.modifyRows(any(AbstractModifyRowsRequest.class))).thenThrow(failure);
         }
         YtBufferedTransactionWriter writer = newWriter(2, 10, noRetry(), () -> { }, () -> { });
 
@@ -453,7 +453,7 @@ class YtBufferedTransactionWriterTest {
         ScheduledExecutorService flusher = mock(ScheduledExecutorService.class);
         IllegalStateException firstFailure = new IllegalStateException("first flush failed");
         IllegalStateException laterFailure = new IllegalStateException("later flush failed");
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class))).thenThrow(firstFailure, laterFailure);
+        when(transaction.modifyRows(any(AbstractModifyRowsRequest.class))).thenThrow(firstFailure, laterFailure);
         YtBufferedTransactionWriter writer = newWriter(2, 10, noRetry(), () -> { }, () -> { });
 
         try (MockedStatic<Executors> executors = mockStatic(Executors.class)) {
@@ -471,7 +471,7 @@ class YtBufferedTransactionWriterTest {
 
             RuntimeException repeated = assertThrows(RuntimeException.class, writer::flush);
             assertThat(repeated.getCause()).isSameAs(firstFailure);
-            verify(transaction, times(2)).modifyRows(any(ModifyRowsRequest.Builder.class));
+            verify(transaction, times(2)).modifyRows(any(AbstractModifyRowsRequest.class));
             writer.closeAsyncTasks();
         }
     }
@@ -544,7 +544,7 @@ class YtBufferedTransactionWriterTest {
 
     private static ApiServiceTransaction newTransaction() {
         ApiServiceTransaction value = mock(ApiServiceTransaction.class);
-        when(value.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(value.modifyRows(any(AbstractModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(value.commit()).thenReturn(CompletableFuture.completedFuture(null));
         return value;
@@ -574,18 +574,19 @@ class YtBufferedTransactionWriterTest {
         }
     }
 
-    private static List<ModifyRowsRequest> requests(ApiServiceTransaction value) {
-        ArgumentCaptor<ModifyRowsRequest.Builder> captor = ArgumentCaptor.forClass(ModifyRowsRequest.Builder.class);
+    @SuppressWarnings("unchecked")
+    private static List<AbstractModifyRowsRequest<?, ?>> requests(ApiServiceTransaction value) {
+        ArgumentCaptor<AbstractModifyRowsRequest<?, ?>> captor =
+                ArgumentCaptor.forClass(AbstractModifyRowsRequest.class);
         verify(value, atLeastOnce()).modifyRows(captor.capture());
-        return captor.getAllValues().stream().map(ModifyRowsRequest.Builder::build).collect(Collectors.toList());
+        return captor.getAllValues();
     }
 
-    private static List<Long> rowIds(List<ModifyRowsRequest> requests) {
+    private static List<Long> rowIds(List<AbstractModifyRowsRequest<?, ?>> requests) {
         return requests.stream().flatMap(request -> {
             assertThat(request.getPath()).isEqualTo(PATH);
             assertThat(request.getSchema()).isEqualTo(SCHEMA);
-            request.convertValues(DefaultSerializationResolver.getInstance());
-            return request.getRows().stream().map(row -> row.toYTreeMap(request.getSchema(), false).getLong("id"));
+            return WireRows.decode(request).stream().map(row -> row.getLong("id"));
         }).collect(Collectors.toList());
     }
 
