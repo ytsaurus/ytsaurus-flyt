@@ -9,7 +9,6 @@ import java.util.function.Consumer;
 
 import lombok.SneakyThrows;
 import tech.ytsaurus.client.request.AbstractModifyRowsRequest;
-import tech.ytsaurus.client.request.ModifyRowsRequest;
 import tech.ytsaurus.core.GUID;
 import tech.ytsaurus.core.YtTimestamp;
 
@@ -40,15 +39,7 @@ public class StubFailingCountingApiServiceTransaction extends ApiServiceTransact
 
     @Override
     public CompletableFuture<Void> modifyRows(AbstractModifyRowsRequest<?, ?> request) {
-        return CompletableFuture.runAsync(() -> {
-            if (!(request instanceof ModifyRowsRequest)) {
-                throw new IllegalStateException(
-                        "Unsupported request type. " +
-                                "Expected '" + ModifyRowsRequest.class + "', " +
-                                "but got '" + request.getClass() + "'");
-            }
-            rowCount.addAndGet(request.getRowModificationTypes().size());
-        });
+        return CompletableFuture.runAsync(() -> rowCount.addAndGet(request.getRowModificationTypes().size()));
     }
 
     @Override

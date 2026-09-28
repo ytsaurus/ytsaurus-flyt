@@ -9,8 +9,10 @@ import org.junit.jupiter.api.Test;
 import tech.ytsaurus.client.ApiServiceClientImpl;
 import tech.ytsaurus.client.DefaultSerializationResolver;
 import tech.ytsaurus.client.request.ModifyRowsRequest;
+import tech.ytsaurus.client.request.PreparedModifyRowRequest;
 import tech.ytsaurus.client.rpc.RpcClient;
 import tech.ytsaurus.client.rpc.RpcClientRequestControl;
+import tech.ytsaurus.client.rpc.RpcCompression;
 import tech.ytsaurus.client.rpc.RpcOptions;
 import tech.ytsaurus.client.rpc.RpcRequest;
 import tech.ytsaurus.core.GUID;
@@ -37,8 +39,14 @@ class SequencedModifyRowsRequestTest {
                 mock(ScheduledExecutorService.class), DefaultSerializationResolver.getInstance());
         TableSchema schema = TableSchema.builder().addValue("id", ColumnValueType.INT64).build();
 
-        client.modifyRows(GUID.create(), new SequencedModifyRowsRequest(
-                ModifyRowsRequest.builder().setPath("//tmp/table").setSchema(schema).addInsert(Map.of("id", 1L)), 3));
+        PreparedModifyRowRequest prepared = ModifyRowsRequest.builder()
+                .setPath("//tmp/table")
+                .setSchema(schema)
+                .addInsert(Map.of("id", 1L))
+                .build()
+                .prepare(new RpcCompression(), DefaultSerializationResolver.getInstance());
+
+        client.modifyRows(GUID.create(), new SequencedModifyRowsRequest(prepared, 3));
 
         assertThat(sent).hasSize(1);
         TReqModifyRows body = (TReqModifyRows) sent.get(0).body;
@@ -46,6 +54,6 @@ class SequencedModifyRowsRequestTest {
         assertThat(body.getSequenceNumber()).isEqualTo(3);
         assertThat(body.hasSequenceNumberSourceId()).isFalse();
         assertThat(body.getRowModificationTypesCount()).isEqualTo(1);
-        assertThat(sent.get(0).attachments).isNotEmpty();
+        assertThat(sent.get(0).compressedAttachments).isNotEmpty();
     }
 }
