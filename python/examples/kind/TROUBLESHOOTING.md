@@ -150,13 +150,7 @@ Chunk writes and the default bundle should recover after all three nodes are hea
 
 Podman Kind nodes with a low PID limit: `ca-0` loops, logs show `failed to create thread`.
 
-Persistent on Podman (delete cluster):
-
-```ini
-[containers]
-pids_limit = 16384
-```
-
+Persistent on Podman: run `scripts/ensure-podman-pids-for-kind.sh`, which sets `pids_limit = 16384`
 in `~/.config/containers/containers.conf`, then recreate the Kind node or cluster.
 
 Without recreating anything, raise the limit on the running Kind node (persisted in the container config, survives `podman machine` restarts):
