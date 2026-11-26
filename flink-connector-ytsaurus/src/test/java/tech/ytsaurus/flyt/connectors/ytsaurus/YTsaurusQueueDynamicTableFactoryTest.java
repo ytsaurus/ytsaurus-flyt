@@ -149,10 +149,7 @@ class YTsaurusQueueDynamicTableFactoryTest {
 
     @Test
     void rejectsBlankConsumerPath() {
-        Configuration options = new Configuration();
-        options.setString("proxy", "hahn");
-        options.setString("path", "//tmp/queue");
-        options.setString("credentials-source", "env");
+        Configuration options = Configuration.fromMap(validSqlOptions());
         options.set(CONSUMER_PATH, " ");
 
         assertThrows(

@@ -1,21 +1,24 @@
 package tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator.initializer;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 
 import javax.annotation.Nullable;
 
 import tech.ytsaurus.client.ApiServiceClient;
-import tech.ytsaurus.client.request.GetNode;
+import tech.ytsaurus.client.request.ListQueueConsumerRegistrations;
+import tech.ytsaurus.client.request.ListQueueConsumerRegistrationsResult.QueueConsumerRegistration;
 import tech.ytsaurus.client.request.LookupRowsRequest;
 import tech.ytsaurus.core.cypress.YPath;
 import tech.ytsaurus.core.tables.ColumnValueType;
 import tech.ytsaurus.core.tables.TableSchema;
 import tech.ytsaurus.ysontree.YTreeMapNode;
+import tech.ytsaurus.ysontree.YTreeNode;
 
+import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.config.YtQueueStartupMode;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator.metadata.YtQueueMetadata;
 
 public final class YTsaurusQueueConsumerOffsetInitializer implements YtQueueOffsetInitializer {
@@ -23,7 +26,7 @@ public final class YTsaurusQueueConsumerOffsetInitializer implements YtQueueOffs
     private static final String QUEUE_PATH_COLUMN = "queue_path";
     private static final String PARTITION_INDEX_COLUMN = "partition_index";
     private static final String OFFSET_COLUMN = "offset";
-    private static final YPath CLUSTER_NAME_PATH = YPath.simple("//sys/@cluster_name");
+    private static final String CLUSTER_ATTRIBUTE = "cluster";
 
     private static final TableSchema KEY_SCHEMA = TableSchema.builder()
             .addKey(QUEUE_CLUSTER_COLUMN, ColumnValueType.STRING)
@@ -39,7 +42,7 @@ public final class YTsaurusQueueConsumerOffsetInitializer implements YtQueueOffs
     private final YPath queuePath;
 
     @Nullable
-    private String queueClusterName;
+    private YTreeNode registeredQueuePath;
 
     /** Uses a shared client whose lifecycle is managed by the caller. */
     public YTsaurusQueueConsumerOffsetInitializer(
@@ -67,12 +70,9 @@ public final class YTsaurusQueueConsumerOffsetInitializer implements YtQueueOffs
             return Map.of();
         }
 
-        if (queueClusterName == null) {
-            // Consumer keys use the cluster name, which may differ from the proxy endpoint.
-            queueClusterName = client.getNode(GetNode.builder()
-                    .setPath(CLUSTER_NAME_PATH)
-                    .build()).join().stringValue();
-        }
+        YTreeNode registeredPath = getRegisteredQueuePath();
+        String queueCluster = registeredPath.getAttributeOrThrow(CLUSTER_ATTRIBUTE).stringValue();
+        String queueTablePath = registeredPath.stringValue();
 
         // PullConsumer can return the first available offset instead of the stored, trimmed offset.
         LookupRowsRequest.Builder request = LookupRowsRequest.builder()
@@ -82,7 +82,7 @@ public final class YTsaurusQueueConsumerOffsetInitializer implements YtQueueOffs
                 // Keep missing rows as null slots so results remain aligned with partitionIndexes.
                 .setKeepMissingRows(true);
         for (int partitionIndex : partitionIndexes) {
-            request.addFilter(queueClusterName, queuePath.toString(), (long) partitionIndex);
+            request.addFilter(queueCluster, queueTablePath, (long) partitionIndex);
         }
         List<YTreeMapNode> rows = client.lookupRows(request.build()).join().getYTreeRows();
         if (rows.size() != partitionIndexes.size()) {
@@ -92,16 +92,41 @@ public final class YTsaurusQueueConsumerOffsetInitializer implements YtQueueOffs
         }
 
         Map<Integer, Long> offsets = new LinkedHashMap<>(partitionIndexes.size());
+        List<Integer> missingPartitions = new ArrayList<>();
         for (int index = 0; index < partitionIndexes.size(); index++) {
-            long offset = Optional.ofNullable(rows.get(index))
-                    .map(row -> row.getLong(OFFSET_COLUMN))
-                    .orElse(0L);
+            int partitionIndex = partitionIndexes.get(index);
+            YTreeMapNode row = rows.get(index);
+            if (row == null) {
+                missingPartitions.add(partitionIndex);
+                continue;
+            }
+            long offset = row.getLong(OFFSET_COLUMN);
             if (offset < 0) {
                 throw new IllegalStateException(
-                        "Consumer offset must be nonnegative for partition " + partitionIndexes.get(index));
+                        "Consumer offset must be nonnegative for partition " + partitionIndex);
             }
-            offsets.put(partitionIndexes.get(index), offset);
+            offsets.put(partitionIndex, offset);
         }
+        offsets.putAll(YTsaurusQueueOffsetInitializer.readTabletOffsets(
+                client, queuePath, missingPartitions, YtQueueStartupMode.EARLIEST));
         return offsets;
+    }
+
+    private YTreeNode getRegisteredQueuePath() {
+        if (registeredQueuePath == null) {
+            ListQueueConsumerRegistrations request = ListQueueConsumerRegistrations.builder()
+                    .setQueuePath(queuePath)
+                    .setConsumerPath(consumerPath)
+                    .build();
+            List<QueueConsumerRegistration> registrations =
+                    client.listQueueConsumerRegistrations(request).join().getQueueConsumerRegistrations();
+            if (registrations.size() != 1) {
+                throw new IllegalStateException(
+                        "Expected one registration for queue " + queuePath + " and consumer " + consumerPath +
+                                ", got " + registrations.size());
+            }
+            registeredQueuePath = registrations.get(0).getQueuePath().toTree();
+        }
+        return registeredQueuePath;
     }
 }
