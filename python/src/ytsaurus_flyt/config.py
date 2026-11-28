@@ -1,5 +1,6 @@
 """Configuration for ytsaurus-flyt Vanilla operations."""
 
+import re
 import warnings
 from dataclasses import asdict, dataclass, field
 from enum import Enum
@@ -10,6 +11,13 @@ import yaml
 _VALID_SQUASHFS_COMPRESSION: Tuple[str, ...] = ("gzip", "xz", "zstd", "lz4")
 # Layers flyt builds; each key of ``squashfs_layer_dirs`` is the Cypress directory of one of them.
 SQUASHFS_LAYER_NAMES: Tuple[str, ...] = ("base", "flyt")
+_USER_DEPS_KEYS: Tuple[str, ...] = ("layer_path", "runtime_python_packages")
+
+
+def package_name(requirement: str) -> str:
+    """Normalized distribution name of a requirement such as ``Apache_Flink[x]>=1.20``."""
+    name = re.split(r"[^A-Za-z0-9._-]", requirement.strip(), maxsplit=1)[0]
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 class ClusterMode(str, Enum):
@@ -94,6 +102,17 @@ class FlytConfig:
     sandbox, or mounted over :attr:`pre_built_layer_paths`.
     """
 
+    user_deps: Dict[str, Any] = field(default_factory=dict)
+    """The user's Python packages as a layer of their own, between ``base`` and ``flyt``::
+
+        user_deps:
+          layer_path: //home/team/layers/analytics.squashfs
+          runtime_python_packages: ["orjson==3.10.7"]
+
+    ``flyt build-layer user_deps`` installs the packages for :attr:`runtime_python_version` and uploads the
+    layer to ``layer_path``; ``flyt run`` refuses a layer built from other packages or over another base.
+    """
+
     squashfs_compression: str = "gzip"
     """``mksquashfs`` compression: ``gzip``, ``xz``, ``zstd``, or ``lz4`` (if supported)."""
 
@@ -161,6 +180,18 @@ class FlytConfig:
             )
         if self.pre_built_layer_paths and self.squashfs_layer_dirs.get("base"):
             raise ValueError("squashfs_layer_dirs.base and pre_built_layer_paths both set the base layer; keep one")
+        if self.user_deps:
+            if sorted(self.user_deps) != sorted(_USER_DEPS_KEYS):
+                raise ValueError(f"user_deps needs exactly {list(_USER_DEPS_KEYS)}, got {sorted(self.user_deps)}")
+            packages = _normalize_jar_basename_list(self.user_deps["runtime_python_packages"])
+            if not packages or not str(self.user_deps["layer_path"] or "").strip():
+                raise ValueError("user_deps.layer_path and user_deps.runtime_python_packages must not be empty")
+            if any(package_name(p) == "apache-flink" for p in packages):
+                raise ValueError("user_deps.runtime_python_packages: apache-flink comes with the base layer")
+            self.user_deps = {
+                "layer_path": str(self.user_deps["layer_path"]).strip().rstrip("/"),
+                "runtime_python_packages": packages,
+            }
         mode = str(self.cluster_mode.value if isinstance(self.cluster_mode, ClusterMode) else self.cluster_mode or "")
         try:
             self.cluster_mode = ClusterMode(mode.strip().lower())

@@ -14,7 +14,7 @@ PROFILE_META_KEYS = frozenset({"proxy", "pool"})
 
 # Fields flyt no longer reads, with what replaces them; a profile that still has one is rejected.
 REMOVED_PROFILE_KEYS = {
-    "runtime_python_packages": "the base layer holds PyFlink only: set flink_version",
+    "runtime_python_packages": "set flink_version for PyFlink, list other packages in user_deps",
     "cypress_base_path": "set wheel_cache_prefix to use --cache-wheel",
     "squashfs_layer_cache_prefix": "set squashfs_layer_dirs.base",
     "squashfs_tools_cache_prefix": "the unsquashfs helper lies next to the base layer in squashfs_layer_dirs.base",

@@ -24,7 +24,7 @@ def test_profile_dict_to_flyt_config():
 
 
 def test_profile_with_removed_fields_is_rejected():
-    with pytest.raises(ValueError, match="runtime_python_packages.*set flink_version"):
+    with pytest.raises(ValueError, match="runtime_python_packages: set flink_version.*user_deps"):
         profile_dict_to_flyt_config({"proxy": "http://x", "runtime_python_packages": ["apache-flink==1.20.1"]})
 
 

@@ -1,5 +1,7 @@
 """flyt validate rows for application mode: the cluster as flyt run resolves it."""
 
+from unittest.mock import MagicMock
+
 from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.validate_config import validate_flyt_config
 
@@ -63,3 +65,15 @@ def test_validate_fails_on_an_invalid_memory_size_in_the_flink_config():
     rows = validate_flyt_config(FlytConfig(cluster_mode="application", flink_config_override=override))
     assert _named(rows, "cluster_mode")[0][0] is False
     assert "not a memory size" in _named(rows, "cluster_mode")[0][1]
+
+
+def test_validate_reports_a_user_deps_layer_that_does_not_match_the_profile():
+    yt = MagicMock()
+    yt.exists.return_value = True
+    yt.get_attribute.return_value = {"runtime_python_packages": ["other"]}
+    cfg = FlytConfig(
+        pre_built_layer_paths=["//porto/base"],
+        user_deps={"layer_path": "//home/u.squashfs", "runtime_python_packages": ["orjson"]},
+    )
+    ((ok, msg),) = _named(validate_flyt_config(cfg, proxy="http://x", yt_client=yt), "user_deps layer")
+    assert ok is False and "flyt build-layer user_deps" in msg

@@ -6,8 +6,20 @@ The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build
 |---|---|---|
 | `base` | `base-v1-flink-<flink_version>-py<runtime_python_version>.squashfs` | a CPython of `runtime_python_version`, a JRE and PyFlink of `flink_version`: the jobs use neither Python nor Java of the exec nodes |
 | `flyt` | `flyt-<flyt version>.squashfs` | flyt's own package: the code flyt runs inside the jobs |
+| `user_deps` | `user_deps.layer_path` | the Python packages of `user_deps.runtime_python_packages` |
 
 A released flyt needs its `flyt` layer built once per version. A flyt under development (a `.dev` version or an editable install) uploads the layer again on every `flyt run`, so the jobs always get the code of the working copy.
+
+Python packages a pipeline needs beyond PyFlink go into a layer of their own, under a path of your choice:
+
+```yaml
+user_deps:
+  layer_path: //home/team/layers/analytics.squashfs
+  runtime_python_packages:
+    - orjson==3.10.7
+```
+
+`flyt build-layer user_deps` installs them for `runtime_python_version` and leaves out what the base layer already has. The base layer's packages are pip constraints of that build: a package PyFlink brings (`numpy`, `pandas`, `requests`, ...) keeps the base layer's version, and asking for another one fails. The layer remembers the packages and the base it was built from: after a change of either `flyt run` fails until the layer is rebuilt, and a rebuild replaces the file. Profiles with different packages need different paths.
 
 ## Building
 
@@ -15,11 +27,11 @@ A released flyt needs its `flyt` layer built once per version. A flyt under deve
 
 ## How the layers reach the jobs
 
-flyt ships the layers as operation files and the job unpacks them in its sandbox, a later layer over the earlier ones: `base`, `flyt`. This works with any job environment of the exec nodes; the build puts the `unsquashfs` helper the job needs next to the base layer. From the exec node the job still takes `bash` and, to unpack the service wheel of a `.py` job, `unzip`.
+flyt ships the layers as operation files and the job unpacks them in its sandbox, a later layer over the earlier ones: `base`, `user_deps`, `flyt`. This works with any job environment of the exec nodes; the build puts the `unsquashfs` helper the job needs next to the base layer. From the exec node the job still takes `bash` and, to unpack the service wheel of a `.py` job, `unzip`.
 
 ## Pre-built layers
 
-A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of `squashfs_layer_dirs.base`. YT then mounts them as the job's root filesystem (`layer_paths`, exec nodes with the Porto job environment), with the `flyt` layer on top when its directory is set; without it the pre-built layers must hold the same flyt as the client. The list goes to YT as it is, after flyt's own layers. Such layers must bring what flyt's base layer does: a Python that imports PyFlink (or a `/python-runtime` directory with it), Flink's distribution (inside PyFlink or at `/flink`) and `bash`; `.py` jobs also need `unzip`.
+A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of `squashfs_layer_dirs.base`. YT then mounts them as the job's root filesystem (`layer_paths`, exec nodes with the Porto job environment), with `user_deps` and the `flyt` layer on top when they are set; without the `flyt` directory the pre-built layers must hold the same flyt as the client. The list goes to YT as it is, after flyt's own layers. Such layers must bring what flyt's base layer does: a Python that imports PyFlink (or a `/python-runtime` directory with it), Flink's distribution (inside PyFlink or at `/flink`) and `bash`; `.py` jobs also need `unzip`.
 
 ```yaml
 pre_built_layer_paths:
@@ -33,7 +45,7 @@ squashfs_layer_dirs:
   flyt: //sys/flink/layers/flyt
 ```
 
-With mounted layers the sandbox is a tmpfs: what the job puts there (the service wheel, JARs, logs) counts against the container's memory.
+With mounted layers the sandbox is a tmpfs: what the job puts there (the service wheel, JARs, logs) counts against the container's memory. A `user_deps` layer over pre-built layers is built without constraints, so its packages go over the base's.
 
 ## Python and Java
 

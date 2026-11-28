@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
-from typing import Dict, Iterator, List, Optional, Set
+from typing import Dict, Iterator, List, Optional, Sequence, Set
 
 from yt.wrapper import YtClient
 
@@ -70,11 +70,17 @@ def _run_command(
         ) from exc
 
 
+CONSTRAINTS_FILE = "constraints.txt"
+
+
 def _build_wheels_in_container(
     requirements: List[str],
     output_dir: str,
     python_version: str,
+    constraints: Sequence[str] = (),
 ) -> None:
+    with open(os.path.join(output_dir, CONSTRAINTS_FILE), "w", encoding="utf-8") as f:
+        f.write("".join(f"{line}\n" for line in constraints))
     image = python_slim_image(python_version)
     _run_command(
         get_container_runtime_command()
@@ -92,6 +98,8 @@ def _build_wheels_in_container(
             "wheel",
             "--wheel-dir",
             "/out",
+            "--constraint",
+            f"/out/{CONSTRAINTS_FILE}",
             *requirements,
         ],
         timeout=1800,
@@ -133,7 +141,10 @@ def download_runtime_wheels(
     requirements: List[str],
     output_dir: Optional[str] = None,
     python_version: str = "",
+    constraints: Sequence[str] = (),
 ) -> List[str]:
+    """Build the wheels of ``requirements`` and their dependencies; ``constraints`` pin versions (``name==version``)
+    and stay next to the wheels as ``constraints.txt``."""
     if not requirements:
         return []
 
@@ -147,7 +158,7 @@ def download_runtime_wheels(
 
     logger.info("Building runtime wheelhouse for %s", ", ".join(requirements))
     logger.info("Using python:%s-slim to prebuild runtime wheels", pv)
-    _build_wheels_in_container(requirements, output_dir, pv)
+    _build_wheels_in_container(requirements, output_dir, pv, constraints)
 
     wheel_paths = sorted(os.path.join(output_dir, fname) for fname in os.listdir(output_dir) if fname.endswith(".whl"))
     wheel_paths = dedupe_file_paths_by_basename(wheel_paths)
