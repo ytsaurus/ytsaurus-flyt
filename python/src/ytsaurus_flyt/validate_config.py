@@ -1,4 +1,4 @@
-"""Pre-flight validation for flyt run / install (no job submission)."""
+"""Pre-flight validation for flyt validate (no job submission)."""
 
 from __future__ import annotations
 
@@ -9,12 +9,14 @@ from yt.wrapper import YtClient
 
 from ytsaurus_flyt.application import ApplicationCluster
 from ytsaurus_flyt.config import (
-    SQUASHFS_VALIDATE_RUNTIME_PACKAGES_MSG,
-    SQUASHFS_VALIDATE_RUNTIME_VERSION_MSG,
+    LAYER_CONFIG_BASE_DIR_MSG,
+    LAYER_CONFIG_FLINK_VERSION_MSG,
+    LAYER_CONFIG_RUNTIME_VERSION_MSG,
     FlytConfig,
 )
 from ytsaurus_flyt.container_runtime import get_container_runtime_command
 from ytsaurus_flyt.flink_conf import flink_config_warnings, user_flink_config
+from ytsaurus_flyt.layer_builder import base_layer_path
 from ytsaurus_flyt.models import MIB
 from ytsaurus_flyt.spec import flink_cluster
 
@@ -22,7 +24,7 @@ from ytsaurus_flyt.spec import flink_cluster
 def _check_mksquashfs() -> Tuple[bool, str]:
     if shutil.which("mksquashfs"):
         return True, "mksquashfs found"
-    return False, "mksquashfs not found (install squashfs-tools)"
+    return False, "mksquashfs not found; the layer is packed in a container"
 
 
 def _check_unzip() -> Tuple[bool, str]:
@@ -83,52 +85,40 @@ def validate_flyt_config(
     ``base_flink_conf_path``."""
     rows: List[_Row] = []
 
-    rows.append(("Runtime mode", True, "SquashFS"))
     flink_rows, user = _flink_config_rows(config, yt_client)
     if user is not None:
         rows.extend(_cluster_rows(config, user))
     rows.extend(flink_rows)
 
-    ok_pkgs = bool(config.runtime_python_packages)
-    rows.append(
-        (
-            "runtime_python_packages",
-            ok_pkgs,
-            "set" if ok_pkgs else SQUASHFS_VALIDATE_RUNTIME_PACKAGES_MSG,
-        )
-    )
-    rv = (config.runtime_python_version or "").strip()
-    if ok_pkgs:
-        rows.append(
-            (
-                "runtime_python_version",
-                bool(rv),
-                "set" if rv else SQUASHFS_VALIDATE_RUNTIME_VERSION_MSG,
-            )
-        )
-        if rv:
-            ok, msg = _check_container_runtime()
-            rows.append((f"Container runtime (Python {rv})", ok, msg))
-    ok_sq, msg_sq = _check_mksquashfs()
-    rows.append(("mksquashfs", ok_sq, msg_sq))
+    base_rows: List[_Row] = []
+    if config.pre_built_layer_paths:
+        rows.append(("base layer", True, f"pre-built, mounted by YT: {config.pre_built_layer_paths}"))
+    else:
+        base_dir = config.squashfs_layer_dirs.get("base", "")
+        flink_version = (config.flink_version or "").strip()
+        rv = (config.runtime_python_version or "").strip()
+        base_rows = [
+            ("squashfs_layer_dirs.base", bool(base_dir), base_dir or LAYER_CONFIG_BASE_DIR_MSG),
+            ("flink_version", bool(flink_version), flink_version or LAYER_CONFIG_FLINK_VERSION_MSG),
+            ("runtime_python_version", bool(rv), rv or LAYER_CONFIG_RUNTIME_VERSION_MSG),
+        ]
+        rows.extend(base_rows)
+    # `flyt build-layer` needs these, `flyt run` does not: a warning when missing.
+    for name, (ok, msg) in (("Container runtime", _check_container_runtime()), ("mksquashfs", _check_mksquashfs())):
+        rows.append((name, True if ok else None, msg))
     ok_uz, msg_uz = _check_unzip()
     rows.append(("unzip", ok_uz, msg_uz))
-
-    py = (config.runtime_python_version or "").strip()
-    pbin = (config.python_bin or "").strip()
-    if py and pbin:
-        rows.append(
-            (
-                "python ABI hint",
-                True,
-                f"layer targets Python {py}; python_bin must match on exec nodes ({pbin})",
-            )
-        )
 
     if proxy and yt_client is not None:
         try:
             _ = yt_client.exists("//home")
             rows.append(("YT connectivity", True, f"proxy {proxy} reachable"))
+            if not config.pre_built_layer_paths and all(row[1] for row in base_rows):
+                path = base_layer_path(config)
+                on_cluster = bool(yt_client.exists(path))
+                rows.append(
+                    ("base layer", on_cluster, path if on_cluster else f"{path} is missing: flyt build-layer base")
+                )
         except Exception as e:
             rows.append(("YT connectivity", False, str(e)))
 

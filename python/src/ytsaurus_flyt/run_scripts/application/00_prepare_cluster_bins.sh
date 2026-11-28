@@ -1,5 +1,5 @@
 # Application mode needs the Flink launcher scripts and the flink-python jar, which
-# common/02_prepare_squashfs.sh does not stage (the MiniCluster never uses them).
+# common/02_prepare_flink_home.sh does not stage (the MiniCluster never uses them).
 if [ ! -f "$FLINK_HOME/bin/standalone-job.sh" ] || [ ! -f "$FLINK_HOME/bin/taskmanager.sh" ]; then
     _pyflink_home=$(pyflink_home)
     if [ ! -d "$_pyflink_home/bin" ]; then

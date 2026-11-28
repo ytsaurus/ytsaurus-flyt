@@ -5,12 +5,7 @@ yt_ui_base_url: "http://localhost:50004"
 
 pool: "default"
 
-cypress_base_path: "//home/flyt/clusters/simple-wordcount"
-squashfs_layer_delivery: "sandbox_unpack"
-
-runtime_python_packages:
-  - "apache-flink==1.20.1"
-runtime_python_version: "3.8"
-
-java_home: "/usr/lib/jvm/java-11-openjdk-amd64"
-python_bin: "/usr/bin/python3"
+flink_version: "1.20.1"
+runtime_python_version: "3.10"
+squashfs_layer_dirs:
+  base: "//sys/flink/layers/base"

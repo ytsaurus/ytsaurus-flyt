@@ -19,8 +19,8 @@ FLYT_MINICLUSTER_EOF
 
 # Run the pipeline script; PyFlink starts the MiniCluster inside it (args from spec: shlex-split + quoted)
 set -- {job_args}
-"$PYTHON_BIN" "$ROOT_DIR/{minicluster_runner_filename}" "$FLINK_CONF_DIR" "$@" 1>&2
-EXIT_CODE=$?
+EXIT_CODE=0
+"$PYTHON_BIN" "$ROOT_DIR/{minicluster_runner_filename}" "$FLINK_CONF_DIR" "$@" 1>&2 || EXIT_CODE=$?
 # Give the background tail a moment to flush the last lines, then dump anything
 # it might have missed (rotated files, late writes).
 sleep 1

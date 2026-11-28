@@ -1,6 +1,18 @@
-# SquashFS layout: python-runtime/ may appear either at the filesystem
-# root (Porto layer_paths mount at /) or inside the sandbox directory
-# (sandbox_unpack extracts into $ROOT_DIR).  Check both locations.
+# flyt's base layer bundles CPython (python-dist/) and a JRE (java/): unpacked into the sandbox, or mounted
+# at /. A pre-built base keeps its own Python and Java (PYTHON_BIN, JAVA_HOME of extra_environment).
+# JAVA_HOME of extra_environment also wins over the bundled JRE: Flink's JARs do not depend on it.
+for _root in "$ROOT_DIR" ""; do
+    if [ -x "$_root/python-dist/bin/python3" ]; then
+        export PYTHON_BIN="$_root/python-dist/bin/python3"
+        export PYFLINK_CLIENT_EXECUTABLE="$PYTHON_BIN"
+        export JAVA_HOME="${{JAVA_HOME:-$_root/java}}"
+        export PATH="$JAVA_HOME/bin:$_root/python-dist/bin:$PATH"
+        break
+    fi
+done
+unset _root
+
+# python-runtime/ is in the sandbox when the layers were unpacked there, at / when YT mounted them.
 _VENV_DIR=""
 if [ -d "$ROOT_DIR/python-runtime" ]; then
     _VENV_DIR="$ROOT_DIR/python-runtime"
@@ -9,12 +21,11 @@ elif [ -d "/python-runtime" ]; then
 fi
 
 if [ -n "$_VENV_DIR" ]; then
-    # If the directory is a full virtualenv (has lib/pythonX.Y/site-packages),
-    # add its site-packages to PYTHONPATH.  Otherwise treat it as a flat
-    # pip-install --target directory (legacy layout).
+    # flyt's layers are flat `pip install --target` directories. A pre-built layer may hold a virtualenv
+    # (lib/pythonX.Y/site-packages) instead: flyt's layers mounted over it come first.
     _sp=$(find "$_VENV_DIR/lib" -maxdepth 2 -type d -name site-packages 2>/dev/null | head -1)
     if [ -n "$_sp" ]; then
-        export PYTHONPATH="${{_sp}}:${{PYTHONPATH:-}}"
+        export PYTHONPATH="${{_VENV_DIR}}:${{_sp}}:${{PYTHONPATH:-}}"
     else
         export PYTHONPATH="${{_VENV_DIR}}:${{PYTHONPATH:-}}"
     fi
@@ -30,8 +41,7 @@ if [ ! -d "$FLINK_LIB_DIR" ]; then
     if [ -d "/flink/lib" ]; then
         _flink_dist="/flink"
     else
-        _pyflink_err=$(pyflink_home 2>&1)
-        _pyflink_rc=$?
+        _pyflink_err=$(pyflink_home 2>&1) || _pyflink_rc=$?
         if [ $_pyflink_rc -eq 0 ]; then
             _flink_dist="$_pyflink_err"
         else

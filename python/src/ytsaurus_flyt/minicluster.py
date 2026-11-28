@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Mapping, Optional
 
-from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.flink_conf import (
     DEFAULT_PARALLELISM_KEY,
     JVM_COMMON_OPTS,
@@ -19,11 +18,11 @@ from ytsaurus_flyt.flink_conf import (
 from ytsaurus_flyt.sizing import WorkerSize, resolve_taskmanager_size
 
 
-def minicluster_flink_config(config: FlytConfig, size: WorkerSize, user: Mapping[str, str]) -> Dict[str, str]:
+def minicluster_flink_config(size: WorkerSize, user: Mapping[str, str]) -> Dict[str, str]:
     """The ``config.yaml`` of a MiniCluster job: the same layers as
     :func:`~ytsaurus_flyt.application.application_flink_config`. The job is one TaskManager of
     ``taskmanager.memory.process.size``; the run script adds the JVM flags Flink derives for it."""
-    props = common_defaults(config)
+    props = common_defaults()
     # Every cpu of the job, like every slot of an application cluster (and like PyFlink's local default).
     props[DEFAULT_PARALLELISM_KEY] = str(size.cpu)
     taskmanager_memory_defaults(props, user, size.memory)
@@ -42,7 +41,7 @@ class MiniCluster:
     flink_config: Dict[str, str]
 
 
-def minicluster(config: FlytConfig, user: Optional[Mapping[str, str]] = None) -> MiniCluster:
+def minicluster(user: Optional[Mapping[str, str]] = None) -> MiniCluster:
     """The MiniCluster job is one TaskManager, sized as every TaskManager of application mode
     (:func:`resolve_taskmanager_size`)."""
     user = user or {}
@@ -50,5 +49,5 @@ def minicluster(config: FlytConfig, user: Optional[Mapping[str, str]] = None) ->
     return MiniCluster(
         cpu=size.cpu,
         memory=size.memory,
-        flink_config=minicluster_flink_config(config, size, user),
+        flink_config=minicluster_flink_config(size, user),
     )

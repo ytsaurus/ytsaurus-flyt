@@ -8,7 +8,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Mapping, Optional
 
-from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.flink_conf import (
     DEFAULT_PARALLELISM_KEY,
     FLYT_JM_CPU_KEY,
@@ -89,15 +88,13 @@ def resolve_application_resources(user: Optional[Mapping[str, str]] = None) -> A
     )
 
 
-def application_flink_config(
-    config: FlytConfig, resources: ApplicationResources, user: Mapping[str, str]
-) -> Dict[str, str]:
+def application_flink_config(resources: ApplicationResources, user: Mapping[str, str]) -> Dict[str, str]:
     """The ``config.yaml`` shared by the JobManager and TaskManagers in application mode.
 
     Per-container keys (``jobmanager.rpc.address``, ``rest.address``, ``taskmanager.host``,
     ``taskmanager.resource-id``) are not here: the run scripts pass them on the command line.
     """
-    props = common_defaults(config)
+    props = common_defaults()
     props[TASK_SLOTS_KEY] = str(resources.slots)
     props[DEFAULT_PARALLELISM_KEY] = str(resources.default_parallelism)
     if not custom_memory_keys(user, JM_MEMORY_PREFIX, JM_MEMORY_DEFAULT_KEYS):
@@ -127,8 +124,8 @@ class ApplicationCluster:
     flink_config: Dict[str, str]
 
 
-def application_cluster(config: FlytConfig, user: Optional[Mapping[str, str]] = None) -> ApplicationCluster:
-    """Resolve the application cluster from the profile and the user's Flink options."""
+def application_cluster(user: Optional[Mapping[str, str]] = None) -> ApplicationCluster:
+    """Resolve the application cluster from the user's Flink options."""
     user = user or {}
     resources = resolve_application_resources(user)
-    return ApplicationCluster(resources=resources, flink_config=application_flink_config(config, resources, user))
+    return ApplicationCluster(resources=resources, flink_config=application_flink_config(resources, user))

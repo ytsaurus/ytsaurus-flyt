@@ -26,8 +26,6 @@ def _op() -> OperationParams:
 def _app_config(**overrides) -> FlytConfig:
     base = dict(
         service_name="svc",
-        java_home="/jdk",
-        python_bin="/py",
         cluster_mode="application",
     )
     base.update(overrides)
@@ -68,7 +66,6 @@ def test_application_spec_has_gang_jobmanager_and_plain_taskmanager_tasks():
         assert task["tmpfs_path"] == "."
         env = task["environment"]
         assert env["FLYT_YT_PROXY"] == "http://proxy.example:80"
-        assert "FLYT_DISCOVERY_PREFIX" not in env
         # memory goes through Flink's memory model, never -Xmx
         assert "FLINK_ENV_JAVA_OPTS" not in env
 
@@ -98,7 +95,6 @@ def test_application_run_scripts_launch_standalone_job_and_taskmanager():
         assert 'rm -f "$FLINK_CONF_DIR/flink-conf.yaml"' in cmd
         assert "-Djobmanager.rpc.port=27051" not in cmd  # TMs still pass the discovered port
         assert "-Dparallelism.default" not in cmd
-        assert "FLYT_FLINK_ARGS" not in cmd
     assert 'standalone-job.sh" start-foreground' in jm_cmd
     assert "--job-classname org.apache.flink.client.python.PythonDriver" in jm_cmd
     assert "set -- pipeline.py --x 1" in jm_cmd
@@ -107,7 +103,6 @@ def test_application_run_scripts_launch_standalone_job_and_taskmanager():
     assert '"-Dflyt.yt.job-id=$YT_JOB_ID"' in jm_cmd
     assert '"-Dtaskmanager.host=$CLUSTER_IP"' in tm_cmd
     assert '"-Dtaskmanager.resource-id=$YT_JOB_ID"' in tm_cmd
-    assert not any('"${FLYT_HELPER[@]}" ' + c in jm_cmd for c in ("publish", "heartbeat"))
     assert "complete-operation" in jm_cmd
     assert "application/taskmanager.sh" not in jm_cmd
     assert 'taskmanager.sh" start-foreground' in tm_cmd
@@ -136,19 +131,17 @@ def test_application_taskmanager_script_uses_configured_discovery_timeout():
 def test_application_jobmanager_script_completes_the_operation_after_exit_zero():
     jm_cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
     assert 'complete-operation --operation-id "$YT_OPERATION_ID"' in jm_cmd
-    assert "while true" not in jm_cmd
-    assert "re-running the pipeline" not in jm_cmd
 
 
-def test_application_sandbox_unpack_keeps_unpack_fragment_and_drops_layer_paths():
-    cfg = _app_config(squashfs_layer_delivery="sandbox_unpack")
+def test_application_unpacked_layers_keep_the_unpack_fragment_and_drop_layer_paths():
+    cfg = _app_config()
     spec = build_vanilla_operation_spec(
         title="t",
         job_command="pipeline.py",
         config=cfg,
         operation_params=OperationParams(file_paths=["//tmp/runtime.squashfs", "//tmp/wheel.whl"], pool="pool"),
         secure_vault={},
-        use_squashfs_sandbox_unpack=True,
+        unpack_squashfs_layers=["//tmp/runtime.squashfs"],
         cluster=resolve_flink_cluster(cfg),
         yt_client=_CLIENT,
     ).build()
@@ -183,7 +176,7 @@ def _minicluster_spec(cfg: FlytConfig) -> dict:
 
 
 def test_minicluster_spec_is_unchanged_by_application_fields():
-    base = dict(service_name="svc", java_home="/jdk", python_bin="/py")
+    base = dict(service_name="svc")
     plain = _minicluster_spec(FlytConfig(**base))
     with_app_fields = _minicluster_spec(
         FlytConfig(
@@ -205,7 +198,7 @@ def test_minicluster_spec_is_unchanged_by_application_fields():
 
 
 def test_minicluster_job_sized_as_one_taskmanager():
-    base = dict(service_name="svc", java_home="/jdk", python_bin="/py")
+    base = dict(service_name="svc")
     sizing = {"flyt.taskmanager.cpu.cores": "3", "taskmanager.memory.process.size": "6g"}
     cfg = FlytConfig(**base, flink_config_override=sizing)
     task = _minicluster_spec(cfg)["tasks"][MINICLUSTER_TASK]
@@ -219,17 +212,26 @@ def test_minicluster_job_sized_as_one_taskmanager():
 def test_application_jobmanager_takes_python_executables_from_the_config():
     jm_cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
     assert "-pyexec" not in jm_cmd and "-pyclientexec" not in jm_cmd
-    assert "python.client.executable: /py" in jm_cmd
+    # the job writes its interpreter into config.yaml unless the user's configuration names one
+    assert 'echo "$_key: $PYTHON_BIN" >> "$FLINK_CONF_DIR/config.yaml"' in jm_cmd
+
+
+def test_pre_built_base_runs_the_system_python_of_the_profile_version():
+    cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
+    # PYTHON_BIN of extra_environment wins over the default path
+    assert 'export PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}"\n' in cmd
+    cmd = _build(_app_config(runtime_python_version="3.11"))["tasks"][JOBMANAGER_TASK]["command"]
+    assert 'export PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3.11}"\n' in cmd
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 @pytest.mark.parametrize("delivery", ["layer_paths", "sandbox_unpack"])
 @pytest.mark.parametrize("mode", ["minicluster", "application"])
 def test_rendered_run_scripts_are_valid_bash(mode, delivery, tmp_path):
-    cfg = _app_config(cluster_mode=mode, squashfs_layer_delivery=delivery, sidecar_command="echo 'a {b}' && sleep 1")
-    unpack = delivery == "sandbox_unpack"
+    cfg = _app_config(cluster_mode=mode, sidecar_command="echo 'a {b}' && sleep 1")
+    unpack = ["//layers/base.squashfs"] if delivery == "sandbox_unpack" else []
     if mode == "application":
-        spec = _build(cfg, use_squashfs_sandbox_unpack=unpack)
+        spec = _build(cfg, unpack_squashfs_layers=unpack)
     else:
         spec = build_vanilla_operation_spec(
             title="t",
@@ -238,7 +240,7 @@ def test_rendered_run_scripts_are_valid_bash(mode, delivery, tmp_path):
             operation_params=_op(),
             secure_vault={},
             cluster=resolve_flink_cluster(cfg),
-            use_squashfs_sandbox_unpack=unpack,
+            unpack_squashfs_layers=unpack,
         ).build()
     for name, task in spec["tasks"].items():
         script = tmp_path / f"{name}.sh"
@@ -248,11 +250,7 @@ def test_rendered_run_scripts_are_valid_bash(mode, delivery, tmp_path):
 
 
 def test_minicluster_job_runs_the_script_with_the_flink_config_as_its_context():
-    spec = _minicluster_spec(
-        FlytConfig(
-            service_name="svc", java_home="/jdk", python_bin="/py", flink_config_override={"pipeline.name": "wc"}
-        )
-    )
+    spec = _minicluster_spec(FlytConfig(service_name="svc", flink_config_override={"pipeline.name": "wc"}))
     cmd = spec["tasks"][MINICLUSTER_TASK]["command"]
     assert cmd.index("common/06_write_flink_conf.sh") < cmd.index("minicluster/run.sh")
     assert "pipeline.name: wc" in cmd
@@ -266,9 +264,9 @@ def test_minicluster_job_runs_the_script_with_the_flink_config_as_its_context():
 def test_both_modes_get_the_same_user_flink_options():
     user = {"pipeline.name": "wc", "execution.checkpointing.interval": "30s", "restart-strategy.type": "fixed-delay"}
     commands = [
-        _minicluster_spec(
-            FlytConfig(service_name="svc", java_home="/jdk", python_bin="/py", flink_config_override=user)
-        )["tasks"][MINICLUSTER_TASK]["command"],
+        _minicluster_spec(FlytConfig(service_name="svc", flink_config_override=user))["tasks"][MINICLUSTER_TASK][
+            "command"
+        ],
         *(t["command"] for t in _build(_app_config(flink_config_override=user))["tasks"].values()),
     ]
     for cmd in commands:

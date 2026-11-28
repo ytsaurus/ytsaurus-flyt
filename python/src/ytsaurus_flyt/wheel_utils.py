@@ -11,11 +11,11 @@ import subprocess
 import sys
 import tempfile
 import uuid
-from typing import Iterator, List, Optional, Set
+from typing import Dict, Iterator, List, Optional, Set
 
 from yt.wrapper import YtClient
 
-from ytsaurus_flyt.container_runtime import get_container_runtime_command, python_slim_image
+from ytsaurus_flyt.container_runtime import LAYER_PLATFORM, get_container_runtime_command, python_slim_image
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,9 @@ def dedupe_file_paths_by_basename(paths: List[str]) -> List[str]:
     return out
 
 
-def _run_command(command: List[str], timeout: int) -> subprocess.CompletedProcess[str]:
+def _run_command(
+    command: List[str], timeout: int, env: Optional[Dict[str, str]] = None
+) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             command,
@@ -56,6 +58,7 @@ def _run_command(command: List[str], timeout: int) -> subprocess.CompletedProces
             text=True,
             check=True,
             timeout=timeout,
+            env=env,
         )
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(
@@ -78,6 +81,8 @@ def _build_wheels_in_container(
         + [
             "run",
             "--rm",
+            "--platform",
+            LAYER_PLATFORM,
             "-v",
             f"{output_dir}:/out",
             image,
@@ -99,6 +104,8 @@ def build_wheel(source_dir: str, output_dir: str) -> str:
     result = _run_command(
         [sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", output_dir, source_dir],
         timeout=1800,
+        # Fixed file times: equal sources give an equal wheel, so the wheel cache (keyed by sha256) hits.
+        env={"SOURCE_DATE_EPOCH": "315532800", **os.environ},
     )
     logger.debug("pip wheel stdout: %s", result.stdout)
 

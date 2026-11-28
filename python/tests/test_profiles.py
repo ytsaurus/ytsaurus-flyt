@@ -2,53 +2,30 @@
 
 from pathlib import Path
 
-from ytsaurus_flyt.config import FlytConfig
+import pytest
+
 from ytsaurus_flyt.profiles import (
-    apply_cypress_base_path,
-    default_cypress_base_path,
-    merge_flyt_config,
-    merge_yaml_dict,
     profile_dict_to_flyt_config,
     resolve_connection_from_profile,
     resolve_effective_profile_name,
 )
 
 
-def test_merge_yaml_dict():
-    assert merge_yaml_dict({"a": 1, "b": 2}, {"b": 3, "c": ""}) == {"a": 1, "b": 3}
-
-
-def test_merge_flyt_config_overrides_non_empty():
-    base = FlytConfig(service_name="a")
-    over = FlytConfig(service_name="b")
-    m = merge_flyt_config(base, over)
-    assert m.service_name == "b"
-
-
-def test_default_cypress_base_path():
-    assert default_cypress_base_path("prod") == "//home/flyt/clusters/prod"
-
-
-def test_apply_cypress_base_path():
-    cfg = FlytConfig()
-    out = apply_cypress_base_path(cfg, "//home/flyt/clusters/x")
-    assert out.squashfs_layer_cache_prefix == "//home/flyt/clusters/x/layers"
-    assert out.squashfs_tools_cache_prefix == "//home/flyt/clusters/x/tools"
-    assert out.wheel_cache_prefix == "//home/flyt/clusters/x/wheels"
-
-
 def test_profile_dict_to_flyt_config():
     d = {
         "proxy": "http://localhost:1",
         "pool": "default",
-        "cypress_base_path": "//home/flyt/clusters/t",
-        "squashfs_layer_delivery": "sandbox_unpack",
-        "runtime_python_packages": ["apache-flink==1.20.1"],
-        "runtime_python_version": "3.8",
+        "flink_version": "1.20.1",
+        "runtime_python_version": "3.10",
+        "squashfs_layer_dirs": {"base": "//home/flyt/layers/base"},
     }
     cfg = profile_dict_to_flyt_config(d)
-    assert cfg.squashfs_layer_cache_prefix == "//home/flyt/clusters/t/layers"
-    assert cfg.wheel_cache_prefix == "//home/flyt/clusters/t/wheels"
+    assert cfg.squashfs_layer_dirs == {"base": "//home/flyt/layers/base"}
+
+
+def test_profile_with_removed_fields_is_rejected():
+    with pytest.raises(ValueError, match="runtime_python_packages.*set flink_version"):
+        profile_dict_to_flyt_config({"proxy": "http://x", "runtime_python_packages": ["apache-flink==1.20.1"]})
 
 
 def test_resolve_connection_from_profile():
