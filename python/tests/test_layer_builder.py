@@ -134,13 +134,141 @@ def test_job_scripts_import_with_the_standard_library_only(module):
     assert result.returncode == 0, result.stderr
 
 
+USER_DEPS = {"layer_path": "//home/team/deps.squashfs", "runtime_python_packages": ["requests==2.32.3", "attrs"]}
+
+
+def _dist(target: Path, name: str, version: str, files: dict) -> None:
+    info = target / f"{name}-{version}.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+    record = [f"{info.name}/METADATA,,", f"{info.name}/RECORD,,"]
+    for rel, text in files.items():
+        (target / rel).parent.mkdir(parents=True, exist_ok=True)
+        (target / rel).write_text(text)
+        record.append(f"{rel},,")
+    (info / "RECORD").write_text("\n".join(record) + "\n")
+
+
+def test_user_deps_layer_drops_what_the_base_layer_already_has(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_wheels(packages, output_dir, python_version, constraints):
+        seen["wheels"] = (list(packages), python_version, list(constraints))
+
+    def fake_install(python_version, wheel_dir, requirements, target_dir):
+        _dist(Path(target_dir), "requests", "2.32.3", {"requests/__init__.py": "x"})
+        _dist(Path(target_dir), "Typing_Extensions", "4.12.0", {"typing_extensions.py": "x"})
+        _dist(Path(target_dir), "attrs", "24.1.0", {"attr/__init__.py": "x"})
+
+    def fake_mksquashfs(rootfs_dir, output_path, compression):
+        runtime = Path(rootfs_dir) / "python-runtime"
+        seen["files"] = sorted(str(p.relative_to(runtime)) for p in runtime.rglob("*.py"))
+
+    monkeypatch.setattr(layer_builder, "download_runtime_wheels", fake_wheels)
+    monkeypatch.setattr(layer_builder, "_pip_install_target_in_container", fake_install)
+    monkeypatch.setattr(layer_builder, "_run_mksquashfs", fake_mksquashfs)
+    cfg = FlytConfig(**BASE, runtime_python_version="3.10", user_deps=USER_DEPS)
+    base_packages = ["attrs==23.0.0", "typing-extensions==4.12.0"]
+    layer_builder.build_user_deps_squashfs(cfg, base_packages, str(tmp_path / "deps.squashfs"))
+    # the base layer's versions constrain the build; only what it lacks at that version stays
+    assert seen["wheels"] == (["requests==2.32.3", "attrs"], "3.10", base_packages)
+    assert seen["files"] == ["attr/__init__.py", "requests/__init__.py"]
+
+
+def test_installed_packages_are_listed_by_normalized_name(tmp_path):
+    _dist(tmp_path, "Apache_Flink", "1.20.1", {})
+    _dist(tmp_path, "py4j", "0.10.9.7", {})
+    assert layer_builder._installed_packages(str(tmp_path)) == ["apache-flink==1.20.1", "py4j==0.10.9.7"]
+
+
+BASE_PACKAGES = ["apache-flink==1.20.1", "numpy==1.24.4"]
+
+
+def _yt_with_layer(attribute, base_packages=BASE_PACKAGES):
+    yt = MagicMock()
+    yt.exists.return_value = True
+    yt.get_attribute.side_effect = lambda _path, name, default=None: (
+        base_packages if name == "flyt_packages" else attribute
+    )
+    return yt
+
+
+def test_user_deps_layer_goes_between_base_and_flyt_when_it_matches_the_profile(monkeypatch):
+    monkeypatch.setattr(layer_builder, "flyt_is_under_development", lambda: False)
+    cfg = FlytConfig(**BASE, runtime_python_version="3.10", user_deps=USER_DEPS)
+    description = layer_builder.user_deps_description(cfg, BASE_PACKAGES)
+    assert description == {
+        "runtime_python_packages": ["attrs", "requests==2.32.3"],
+        "runtime_python_version": "3.10",
+        "base": [base_layer_path(cfg)],
+        "base_packages": BASE_PACKAGES,
+    }
+    assert squashfs_layer_paths(_yt_with_layer(description), cfg) == [
+        base_layer_path(cfg),
+        "//home/team/deps.squashfs",
+        flyt_layer_path(cfg),
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"user_deps": {**USER_DEPS, "runtime_python_packages": ["requests==2.33.0"]}},
+        {"flink_version": "1.20.2"},  # another base layer
+    ],
+)
+def test_a_user_deps_layer_built_for_another_profile_is_refused(monkeypatch, change):
+    monkeypatch.setattr(layer_builder, "flyt_is_under_development", lambda: False)
+    built = layer_builder.user_deps_description(
+        FlytConfig(**BASE, runtime_python_version="3.10", user_deps=USER_DEPS), BASE_PACKAGES
+    )
+    cfg = FlytConfig(**{**BASE, "user_deps": USER_DEPS, **change}, runtime_python_version="3.10")
+    with pytest.raises(LayerNotFoundError, match="flyt build-layer user_deps"):
+        squashfs_layer_paths(_yt_with_layer(built), cfg)
+    with pytest.raises(LayerNotFoundError, match="flyt build-layer user_deps"):
+        squashfs_layer_paths(_yt_with_layer(None), cfg)  # a file somebody else put there
+
+
+def test_a_user_deps_layer_is_stale_after_the_base_was_rebuilt_with_other_packages(monkeypatch):
+    monkeypatch.setattr(layer_builder, "flyt_is_under_development", lambda: False)
+    cfg = FlytConfig(**BASE, runtime_python_version="3.10", user_deps=USER_DEPS)
+    built = layer_builder.user_deps_description(cfg, BASE_PACKAGES)
+    rebuilt_base = ["apache-flink==1.20.1", "numpy==2.0.0"]
+    with pytest.raises(LayerNotFoundError, match="flyt build-layer user_deps"):
+        squashfs_layer_paths(_yt_with_layer(built, base_packages=rebuilt_base), cfg)
+
+
+def test_user_deps_build_is_skipped_for_a_current_layer_and_needs_the_base_package_list(monkeypatch):
+    built, uploads = [], []
+    monkeypatch.setattr(layer_builder, "build_user_deps_squashfs", lambda _cfg, packages, _out: built.append(packages))
+    monkeypatch.setattr(layer_builder, "upload_squashfs_layer", lambda *a: uploads.append(a[2:]))
+    cfg = FlytConfig(**BASE, runtime_python_version="3.10", user_deps=USER_DEPS)
+    description = layer_builder.user_deps_description(cfg, BASE_PACKAGES)
+    assert layer_builder.ensure_user_deps_layer(_yt_with_layer(description), cfg) == "//home/team/deps.squashfs"
+    assert built == []
+
+    yt = MagicMock()
+    yt.exists.return_value = False
+    yt.get_attribute.return_value = ["apache-flink==1.20.1"]
+    layer_builder.ensure_user_deps_layer(yt, cfg)
+    assert built == [["apache-flink==1.20.1"]]
+    description = layer_builder.user_deps_description(cfg, ["apache-flink==1.20.1"])
+    assert uploads == [("//home/team/deps.squashfs", {"flyt_user_deps": description})]
+
+    yt.get_attribute.return_value = None  # a base layer built before flyt recorded its packages
+    with pytest.raises(ValueError, match="flyt build-layer base --force"):
+        layer_builder.ensure_user_deps_layer(yt, cfg)
+
+
 def test_base_layer_is_built_only_when_missing_or_forced(monkeypatch):
     from ytsaurus_flyt import layer_builder
 
     cfg = FlytConfig(**BASE, runtime_python_version="3.10")
     built, uploaded = [], []
     monkeypatch.setattr(layer_builder, "build_base_squashfs", lambda _cfg, out: built.append(out))
-    monkeypatch.setattr(layer_builder, "upload_squashfs_layer", lambda _yt, _local, remote: uploaded.append(remote))
+    monkeypatch.setattr(
+        layer_builder, "upload_squashfs_layer", lambda _yt, _local, remote, _attrs: uploaded.append(remote)
+    )
     yt = MagicMock()
     yt.exists.return_value = True
     assert ensure_base_layer(yt, cfg) == base_layer_path(cfg)
@@ -150,3 +278,15 @@ def test_base_layer_is_built_only_when_missing_or_forced(monkeypatch):
     ensure_base_layer(yt, cfg)
     assert uploaded == [base_layer_path(cfg)] * 2
     yt.remove.assert_not_called()  # the upload overwrites: the layer is never missing in between
+
+
+def test_a_layer_and_its_attributes_are_written_in_one_transaction(tmp_path):
+    local = tmp_path / "l.squashfs"
+    local.write_bytes(b"squashfs")
+    yt, calls = MagicMock(), []
+    yt.Transaction.return_value.__enter__.side_effect = lambda: calls.append("begin")
+    yt.Transaction.return_value.__exit__.side_effect = lambda *a: calls.append("commit")
+    yt.write_file.side_effect = lambda path, _f: calls.append("write")
+    yt.set.side_effect = lambda path, _value: calls.append(path.rsplit("@", 1)[1])
+    layer_builder.upload_squashfs_layer(yt, str(local), "//home/l.squashfs", {"flyt_packages": ["a==1"]})
+    assert calls == ["begin", "write", "filesystem", "flyt_packages", "commit"]

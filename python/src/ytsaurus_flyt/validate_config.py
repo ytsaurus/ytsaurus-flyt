@@ -17,7 +17,12 @@ from ytsaurus_flyt.config import (
 )
 from ytsaurus_flyt.container_runtime import get_container_runtime_command
 from ytsaurus_flyt.flink_conf import flink_config_warnings, user_flink_config
-from ytsaurus_flyt.layer_builder import base_layer_path, flyt_is_under_development, flyt_layer_path
+from ytsaurus_flyt.layer_builder import (
+    base_layer_path,
+    flyt_is_under_development,
+    flyt_layer_path,
+    user_deps_layer_is_current,
+)
 from ytsaurus_flyt.models import MIB
 from ytsaurus_flyt.spec import flink_cluster
 
@@ -145,6 +150,11 @@ def validate_flyt_config(
                     rows.append(
                         ("flyt layer", on_cluster, path if on_cluster else f"{path} is missing: flyt build-layer flyt")
                     )
+            if config.user_deps and (config.pre_built_layer_paths or all(row[1] for row in base_rows)):
+                path = config.user_deps["layer_path"]
+                current = user_deps_layer_is_current(yt_client, config)
+                stale = f"{path} is missing or built from other packages: flyt build-layer user_deps"
+                rows.append(("user_deps layer", current, path if current else stale))
         except Exception as e:
             rows.append(("YT connectivity", False, str(e)))
 

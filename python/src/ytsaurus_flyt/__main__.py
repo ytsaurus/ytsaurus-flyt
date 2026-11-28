@@ -24,6 +24,7 @@ from ytsaurus_flyt.layer_builder import (
     ensure_base_layer,
     ensure_flyt_layer,
     ensure_unsquashfs_tool_remote,
+    ensure_user_deps_layer,
     flyt_is_under_development,
 )
 from ytsaurus_flyt.profiles import (
@@ -239,16 +240,19 @@ def profile_show(name: Optional[str]) -> None:
 
 @cli.command("build-layer")
 @click.pass_context
-@click.argument("names", nargs=-1, required=True, type=click.Choice(SQUASHFS_LAYER_NAMES))
+@click.argument("names", nargs=-1, required=True, type=click.Choice([*SQUASHFS_LAYER_NAMES, "user_deps"]))
 @click.option("--force", is_flag=True, help="Rebuild a layer that is already on Cypress.")
 def build_layer(ctx: click.Context, names: Tuple[str, ...], force: bool) -> None:
-    """Build SquashFS layers of the active profile and upload them to its squashfs_layer_dirs.
+    """Build SquashFS layers of the active profile and upload them to Cypress.
 
     base: CPython, a JRE and PyFlink (flink_version, runtime_python_version), plus the unsquashfs helper
     that unpacks layers in the sandbox.
 
     flyt: the package of this flyt, named by its version. A flyt under development (a dev version or an
     editable install) rebuilds it here and on every run.
+
+    user_deps: the packages of user_deps.runtime_python_packages, uploaded to user_deps.layer_path; rebuilt
+    when the packages or the base layer of the profile have changed.
     """
     _setup_logging()
     _echo_profile_line(ctx)
@@ -264,6 +268,10 @@ def build_layer(ctx: click.Context, names: Tuple[str, ...], force: bool) -> None
                 raise click.ClickException("squashfs_layer_dirs.flyt is not set in the profile.")
             rebuild = force or flyt_is_under_development()
             click.echo(f"flyt layer: {ensure_flyt_layer(yt_client, cfg, force_rebuild=rebuild)}")
+        if "user_deps" in names:
+            if not cfg.user_deps:
+                raise click.ClickException("user_deps is not set in the profile.")
+            click.echo(f"user_deps layer: {ensure_user_deps_layer(yt_client, cfg, force_rebuild=force)}")
     except ValueError as e:
         raise click.ClickException(str(e)) from e
 
