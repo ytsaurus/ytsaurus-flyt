@@ -5,6 +5,7 @@ becomes the job, the script travels as a file of the operation, and there is no 
 A file with another extension is a SQL script with `flyt run --sql <file>`.
 Arguments after the script go to the runner: `--row-limit N`.
 See [examples/simple_sql](../examples/simple_sql).
+How another launcher runs a script without the CLI: [launcher-guide.md](launcher-guide.md#the-job).
 
 ## Statements
 

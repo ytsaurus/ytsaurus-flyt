@@ -157,8 +157,9 @@ def mebibytes(size_bytes: int) -> str:
 
 
 def common_defaults() -> Dict[str, str]:
-    """flyt's defaults that do not depend on the mode; the user's configuration overrides any of them. The job
-    adds ``python.executable`` and ``python.client.executable``: only it knows where the interpreter is."""
+    """flyt's defaults that do not depend on the mode; the user's configuration overrides any of them.
+    ``python.executable`` and ``python.client.executable`` are added inside the YT job (``job.job_flink_config``):
+    the interpreter's path is known only there."""
     return {
         # Without checkpointing Flink defaults to no restarts: a failure would end the script and turn
         # into a YT job restart (a full gang restart in application mode) instead of a Flink job restart.

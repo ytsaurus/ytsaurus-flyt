@@ -39,6 +39,8 @@ class MiniCluster:
     cpu: int
     memory: int
     flink_config: Dict[str, str]
+    flink_options: Dict[str, str]
+    """The user's Flink options the job was resolved from."""
 
 
 def minicluster(user: Optional[Mapping[str, str]] = None) -> MiniCluster:
@@ -50,4 +52,5 @@ def minicluster(user: Optional[Mapping[str, str]] = None) -> MiniCluster:
         cpu=size.cpu,
         memory=size.memory,
         flink_config=minicluster_flink_config(size, user),
+        flink_options=dict(user),
     )
