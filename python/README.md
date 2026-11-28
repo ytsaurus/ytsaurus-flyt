@@ -20,6 +20,7 @@ The example below is in this repository: clone it and run the commands from its 
 ```bash
 export YT_TOKEN=...
 flyt profile add kind-dev --proxy http://localhost:50005
+flyt environment publish
 flyt build-layer base flyt
 flyt run examples/simple_wordcount/pipeline.py
 ```
@@ -40,17 +41,12 @@ For proxy/pool, precedence: CLI flags > env vars (`FLYT_PROXY` / `YT_PROXY` / `F
 
 ### Example YAML
 
-`flyt profile add` writes a starter; extend with any `FlytConfig` field:
+`flyt profile add` writes `proxy` and `pool`; a profile takes any `FlytConfig` field. Versions and layer directories come from the [cluster environment](#cluster-environment), or are set here on a cluster that has none:
 
 ```yaml
 proxy: http://localhost:50005
 pool: default
 service_name: "my_service"
-flink_version: "1.20.1"
-runtime_python_version: "3.10"
-squashfs_layer_dirs:
-  base: //sys/flink/layers/base
-  flyt: //sys/flink/layers/flyt
 # application mode: a JobManager plus TaskManager YT jobs (default: minicluster, one YT job)
 cluster_mode: application
 flink_config_override:
@@ -58,6 +54,26 @@ flink_config_override:
   flyt.taskmanager.cpu.cores: "1"           # cpu (and task slots) of each TaskManager
   taskmanager.memory.process.size: 2g       # container of each TaskManager
 ```
+
+### Cluster environment
+
+Fields that are the same for every run on a cluster (layers, versions, `extra_environment`, JARs, default Flink options) can live on the cluster instead of every profile. `flyt environment publish <file.yaml>` writes them as a Cypress document, `//sys/flink/environment` by default:
+
+```yaml
+flink_version: "1.20.1"
+runtime_python_version: "3.10"
+squashfs_layer_dirs:
+  base: //sys/flink/layers/base
+  flyt: //sys/flink/layers/flyt
+jar_scan_folder: //sys/flink/libraries
+runtime_jar_basenames: [flink-connector-ytsaurus]
+flink_config_override:
+  taskmanager.memory.process.size: 4g
+```
+
+`flyt run`, `flyt build-layer` and `flyt validate` read the document and lay the profile over it: the profile's non-empty values win, mappings such as `flink_config_override` merge key by key. A profile on such a cluster needs only `proxy` and `pool`. The document is read from `//sys/flink/environment` without any setting in the profile. A cluster that has no such document works from the profile alone. `environment_path` in the profile names another document, which must exist. These commands log the fields of the document they read. `flyt environment publish` replaces the whole document; without a file it writes a starter one (versions and layer directories) to a cluster that has none.
+
+The document may also hold `flyt_version`: the version of the `flyt` layer for launchers that have no flyt of their own.
 
 ## Layers
 
@@ -82,6 +98,7 @@ Conceptually, application mode is a standalone Flink cluster on Kubernetes in ap
 |---------|-------------|
 | `flyt run <script>` | Build wheel, submit [Vanilla](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/vanilla) job |
 | `flyt build-layer <names>` | Build SquashFS layers of the active profile (`base`, `flyt`, `user_deps`) and upload them ([docs/layers.md](docs/layers.md)); `--force` rebuilds existing ones |
+| `flyt environment publish [file]` | Write the [cluster environment](#cluster-environment) of the active profile's cluster |
 | `flyt profile add`, `import`, `select`, `update`, `remove`, `list`, `show` | Manage the local profiles |
 | `flyt validate` | Check the profile, the layers on the cluster and the local tools |
 | `flyt jobshell` | Interactive shell into a running job |
@@ -98,7 +115,7 @@ With `--wheel` only, pass the script path as it appears inside the unpacked whee
 
 `--mode application --taskmanagers N` runs the pipeline as an application cluster of N TaskManagers ([docs/application-mode.md](docs/application-mode.md)).
 
-`-D KEY=VALUE` sets a Flink option for this run over the configured ones, in both modes; `--flink-conf FILE` replaces the configured Flink options (`base_flink_conf_path` and `flink_config_override` of the profile) for this run ([docs/flink-configuration.md](docs/flink-configuration.md)).
+`-D KEY=VALUE` sets a Flink option for this run over the configured ones, in both modes; `--flink-conf FILE` replaces the configured Flink options (`base_flink_conf_path` and `flink_config_override` of the profile and the cluster environment) for this run ([docs/flink-configuration.md](docs/flink-configuration.md)).
 
 `-d` / `--detach` submits the operation, waits until it materializes, prints the tracking link and exits. Use `flyt ui --wait` afterwards to find the Flink Web UI. Add `--cache-wheel` to reuse the uploaded wheel across runs (needs `wheel_cache_prefix` in the profile).
 

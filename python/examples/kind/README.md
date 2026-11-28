@@ -35,6 +35,7 @@ pip install -e .
 export YT_TOKEN=password
 export YT_USER=admin
 flyt profile add kind-dev --proxy http://localhost:50005
+flyt environment publish
 ```
 
 ```bash

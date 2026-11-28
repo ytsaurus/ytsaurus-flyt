@@ -3,7 +3,7 @@
 PyFlink job with a Java `ScalarFunction` (`org.example.SimpleHashUdf`). The UDF JAR is shipped in `flink/lib` inside JM/TM by flyt.
 
 1. Build the JAR: `cd udf && ./gradlew jar`. Output: `build/libs/simple-java-udf-1.0.0.jar`.
-2. Upload to Cypress (from `udf/`, after step 1). Example: `yt write-file //home/flyt/libraries/simple-java-udf-1.0.0.jar < build/libs/simple-java-udf-1.0.0.jar`. Use a destination under your profile `jar_scan_folder`.
+2. Upload to Cypress (from `udf/`, after step 1). Example: `yt write-file //sys/flink/libraries/simple-java-udf-1.0.0.jar < build/libs/simple-java-udf-1.0.0.jar`. Use a destination under your profile `jar_scan_folder`.
 
 From the repo `python/` directory:
 
