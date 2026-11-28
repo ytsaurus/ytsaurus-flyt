@@ -104,14 +104,20 @@ def test_flyt_layer_holds_the_package_with_its_job_scripts(monkeypatch, tmp_path
     packed = {}
 
     def fake_mksquashfs(rootfs_dir, output_path, compression):
-        package = tmp_path.joinpath(rootfs_dir, "python-runtime", "ytsaurus_flyt")
-        packed["files"] = sorted(str(p.relative_to(package)) for p in package.rglob("*") if p.is_file())
+        runtime = tmp_path.joinpath(rootfs_dir, "python-runtime")
+        packed["files"] = sorted(str(p.relative_to(runtime)) for p in runtime.rglob("*") if p.is_file())
+        # what the SQL runner needs is importable from the layer alone
+        code = f"import sys; sys.path.insert(0, {str(runtime)!r}); import sqlparse, ytsaurus_flyt.sql_runner"
+        packed["import"] = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True)
 
     monkeypatch.setattr(layer_builder, "_run_mksquashfs", fake_mksquashfs)
     build_flyt_squashfs(FlytConfig(), str(tmp_path / "flyt.squashfs"))
-    assert "run_scripts/application/flyt_job_helper.py" in packed["files"]
-    assert "run_scripts/minicluster/flyt_minicluster.py" in packed["files"]
-    assert not any("__pycache__" in f for f in packed["files"])
+    assert "ytsaurus_flyt/run_scripts/application/flyt_job_helper.py" in packed["files"]
+    assert "ytsaurus_flyt/run_scripts/minicluster/flyt_minicluster.py" in packed["files"]
+    assert "ytsaurus_flyt/sql_runner.py" in packed["files"]
+    assert "sqlparse/__init__.py" in packed["files"]
+    assert not any("__pycache__" in f or f.startswith("bin/") for f in packed["files"])
+    assert packed["import"].returncode == 0, packed["import"].stderr
 
 
 @pytest.mark.parametrize(
