@@ -35,10 +35,6 @@ JOBMANAGER_TASK = "jobmanager"
 TASKMANAGER_TASK = "taskmanager"
 
 _RUN_SCRIPTS_DIR = Path(__file__).parent / "run_scripts"
-JOB_HELPER_FILENAME = "flyt_job_helper.py"
-_JOB_HELPER_PATH = _RUN_SCRIPTS_DIR / "application" / JOB_HELPER_FILENAME
-MINICLUSTER_RUNNER_FILENAME = "flyt_minicluster.py"
-_MINICLUSTER_RUNNER_PATH = _RUN_SCRIPTS_DIR / "minicluster" / MINICLUSTER_RUNNER_FILENAME
 
 # The Flink cluster of a run, its YT jobs with their config.yaml: an application cluster or a MiniCluster.
 FlinkCluster = Union[ApplicationCluster, MiniCluster]
@@ -143,18 +139,9 @@ def _build_run_script(
         "rest_port": FLINK_REST_PORT,
         "flink_conf_yaml": render_flink_config_yaml(flink_config).rstrip("\n"),
     }
-    if role is None:
+    if role is not None:
         fmt.update(
             {
-                "minicluster_runner": _MINICLUSTER_RUNNER_PATH.read_text(encoding="utf-8"),
-                "minicluster_runner_filename": MINICLUSTER_RUNNER_FILENAME,
-            }
-        )
-    else:
-        fmt.update(
-            {
-                "job_helper": _JOB_HELPER_PATH.read_text(encoding="utf-8"),
-                "job_helper_filename": JOB_HELPER_FILENAME,
                 "sidecar_command": shlex.quote(config.sidecar_command) if config.sidecar_command else "''",
                 "discovery_timeout": config.discovery_timeout,
             }

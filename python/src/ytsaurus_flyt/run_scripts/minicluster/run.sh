@@ -12,15 +12,11 @@ mkdir -p "$FLINK_LOG_DIR"
 _FLYT_LOG_TAIL_PID=$!
 trap '[ -n "$_FLYT_LOG_TAIL_PID" ] && kill "$_FLYT_LOG_TAIL_PID" 2>/dev/null || true' EXIT
 
-# Runs the script with config.yaml as its Flink context configuration (PyFlink's local mode ignores the file).
-cat > "$ROOT_DIR/{minicluster_runner_filename}" <<'FLYT_MINICLUSTER_EOF'
-{minicluster_runner}
-FLYT_MINICLUSTER_EOF
-
-# Run the pipeline script; PyFlink starts the MiniCluster inside it (args from spec: shlex-split + quoted)
+# Run the pipeline script; PyFlink starts the MiniCluster inside it (args from spec: shlex-split + quoted).
+# The runner gives the script config.yaml as its Flink context configuration (PyFlink's local mode ignores the file).
 set -- {job_args}
 EXIT_CODE=0
-"$PYTHON_BIN" "$ROOT_DIR/{minicluster_runner_filename}" "$FLINK_CONF_DIR" "$@" 1>&2 || EXIT_CODE=$?
+"$PYTHON_BIN" -m ytsaurus_flyt.run_scripts.minicluster.flyt_minicluster "$FLINK_CONF_DIR" "$@" 1>&2 || EXIT_CODE=$?
 # Give the background tail a moment to flush the last lines, then dump anything
 # it might have missed (rotated files, late writes).
 sleep 1

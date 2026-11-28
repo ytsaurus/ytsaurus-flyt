@@ -74,3 +74,15 @@ def test_validate_checks_that_the_pre_built_layers_are_on_the_cluster():
     rows = _named(validate_flyt_config(cfg, proxy="http://x", yt_client=yt), "base layer")
     assert rows[-1] == (False, "//porto/jdk of pre_built_layer_paths is missing")
     assert [ok for ok, _ in rows] == [True, False]
+
+
+def test_validate_fails_a_flyt_under_development_that_cannot_pack_its_layer(monkeypatch):
+    monkeypatch.setattr("ytsaurus_flyt.validate_config._check_mksquashfs", lambda: (False, "no mksquashfs"))
+    monkeypatch.setattr("ytsaurus_flyt.validate_config._check_container_runtime", lambda: (False, "no runtime"))
+    cfg = FlytConfig(pre_built_layer_paths=["//porto/base"], squashfs_layer_dirs={"flyt": "//home/flyt"})
+    monkeypatch.setattr("ytsaurus_flyt.validate_config.flyt_is_under_development", lambda: True)
+    ((ok, msg),) = _named(validate_flyt_config(cfg), "flyt layer")
+    assert ok is False and "packs its layer on every run" in msg
+    # a released flyt runs with the layer that is on the cluster
+    monkeypatch.setattr("ytsaurus_flyt.validate_config.flyt_is_under_development", lambda: False)
+    assert _named(validate_flyt_config(cfg), "flyt layer") == []

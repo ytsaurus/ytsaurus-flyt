@@ -9,7 +9,7 @@ import yaml
 
 _VALID_SQUASHFS_COMPRESSION: Tuple[str, ...] = ("gzip", "xz", "zstd", "lz4")
 # Layers flyt builds; each key of ``squashfs_layer_dirs`` is the Cypress directory of one of them.
-SQUASHFS_LAYER_NAMES: Tuple[str, ...] = ("base",)
+SQUASHFS_LAYER_NAMES: Tuple[str, ...] = ("base", "flyt")
 
 
 class ClusterMode(str, Enum):
@@ -89,7 +89,9 @@ class FlytConfig:
     squashfs_layer_dirs: Dict[str, str] = field(default_factory=dict)
     """Cypress directories of the layers flyt builds with ``flyt build-layer``, by layer name; flyt names the
     files itself. ``base`` (CPython, a JRE and PyFlink) is ``base-v<N>-flink-<flink_version>-py<runtime_python_version>.squashfs``.
-    The layers are shipped as ``file_paths`` and unpacked in the sandbox.
+    ``flyt`` (flyt's own package, the code it runs inside the jobs) is ``flyt-<flyt version>.squashfs``; a
+    development flyt re-uploads it on every run. The layers are shipped as ``file_paths`` and unpacked in the
+    sandbox, or mounted over :attr:`pre_built_layer_paths`.
     """
 
     squashfs_compression: str = "gzip"
@@ -105,7 +107,8 @@ class FlytConfig:
     pre_built_layer_paths: List[str] = field(default_factory=list)
     """Pre-built Cypress layer paths (e.g. Porto layers) that replace the ``base`` layer; with them YT mounts
     every layer of the operation (``layer_paths``) instead of the sandbox unpack. Such a base brings its own
-    Python and Java: ``PYTHON_BIN`` and ``JAVA_HOME`` in :attr:`extra_environment`.
+    Python and Java (``PYTHON_BIN`` and ``JAVA_HOME`` in :attr:`extra_environment`), and
+    flyt's package unless ``squashfs_layer_dirs.flyt`` is set.
     """
 
     # --- Cluster topology ---
@@ -218,14 +221,17 @@ class FlytConfig:
 LAYER_CONFIG_FLINK_VERSION_MSG = "required for the base layer (e.g. 1.20.1)"
 LAYER_CONFIG_RUNTIME_VERSION_MSG = "required for the base layer (e.g. 3.10)"
 LAYER_CONFIG_BASE_DIR_MSG = "squashfs_layer_dirs.base or pre_built_layer_paths is required"
+LAYER_CONFIG_FLYT_DIR_MSG = "squashfs_layer_dirs.flyt is required unless pre_built_layer_paths bring flyt"
 
 
 def require_layer_config(config: FlytConfig) -> None:
-    """Raise if the base layer of the profile cannot be named."""
+    """Raise if the layers of the profile cannot be named."""
     if config.pre_built_layer_paths:
         return
     if not config.squashfs_layer_dirs.get("base"):
         raise ValueError(f"{LAYER_CONFIG_BASE_DIR_MSG}.")
+    if not config.squashfs_layer_dirs.get("flyt"):
+        raise ValueError(f"{LAYER_CONFIG_FLYT_DIR_MSG}.")
     if not (config.flink_version or "").strip():
         raise ValueError(f"flink_version is {LAYER_CONFIG_FLINK_VERSION_MSG}.")
     if not (config.runtime_python_version or "").strip():

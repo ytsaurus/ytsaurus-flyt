@@ -13,7 +13,13 @@ from ytsaurus_flyt.credentials import get_secure_credentials
 from ytsaurus_flyt.flink_conf import FLINK_REST_PORT
 from ytsaurus_flyt.flink_lib_jars import resolve_flink_lib_jars
 from ytsaurus_flyt.jobshell_resolve import operation_title_for_profile
-from ytsaurus_flyt.layer_builder import squashfs_layer_paths, unsquashfs_tool_path
+from ytsaurus_flyt.layer_builder import (
+    flyt_is_under_development,
+    flyt_layer_path,
+    squashfs_layer_paths,
+    unsquashfs_tool_path,
+    working_copy_flyt_layer,
+)
 from ytsaurus_flyt.models import OperationParams
 from ytsaurus_flyt.spec import FlinkCluster, build_vanilla_operation_spec, max_failed_job_count, resolve_flink_cluster
 from ytsaurus_flyt.wheel_utils import dedupe_file_paths_by_basename, upload_service_wheel
@@ -94,6 +100,10 @@ def launch_vanilla_job(
         raise ValueError("Either wheel_path or source_dir must be provided to launch_vanilla_job")
 
     with ExitStack() as stack:
+        if config.squashfs_layer_dirs.get("flyt") and flyt_is_under_development():
+            # the code of the working copy, in a layer of this run alone
+            config = stack.enter_context(working_copy_flyt_layer(yt_client, config))
+            squashfs_layers[-1] = flyt_layer_path(config)
         wheel_remote_path = stack.enter_context(
             upload_service_wheel(
                 yt_client=yt_client,
@@ -110,7 +120,8 @@ def launch_vanilla_job(
 
         if config.pre_built_layer_paths:
             logger.info("Using pre-built layer paths: %s", config.pre_built_layer_paths)
-            operation_params.layer_paths = list(config.pre_built_layer_paths)
+            # layer_paths go from the top layer down
+            operation_params.layer_paths = [*reversed(squashfs_layers), *config.pre_built_layer_paths]
         else:
             logger.info("SquashFS layers: %s", squashfs_layers)
             operation_params.file_paths.extend(squashfs_layers)

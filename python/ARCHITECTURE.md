@@ -75,6 +75,9 @@ Profiles encapsulate cluster proxy/pool, paths, layers, etc.; every profile key 
 #### Layers
 What the layers are for and how to build them is in [docs/layers.md](docs/layers.md); here is what is inside. The base layer holds CPython (`python-dist/`), a JRE (`java/`) and PyFlink (`python-runtime/`, with Flink's distribution inside it: the job links `flink/` to it); it is built in containers where you run `flyt` and uploaded under a name made of its Flink and Python versions, so exec nodes do not run `pip` per YT job.
 
+#### flyt layer
+The code flyt runs inside the jobs (`run_scripts/**/*.py`) is not part of the operation's command: the `flyt` layer puts flyt's package into `python-runtime/`, on top of the base layer's packages, and the run scripts call it with `python -m ytsaurus_flyt...`. The file is named by the flyt version; a flyt under development uploads it on every run. The package root imports nothing eagerly, so the in-job modules load without the YTsaurus client and the CLI's dependencies.
+
 #### Delivery to YT jobs
 The layers flyt builds travel as operation files and `common/01_unpack_runtime_squashfs.sh` unpacks them into the sandbox in order, a later layer over the earlier ones; this works with any job environment of the exec nodes. With `pre_built_layer_paths` YT mounts the layers itself ([`layer_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options), exec nodes with Porto) and nothing is unpacked.
 

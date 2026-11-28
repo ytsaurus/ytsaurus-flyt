@@ -1,8 +1,5 @@
 # In-job helper: JobManager discovery through the YT API and operation completion (stdlib only).
-cat > "$ROOT_DIR/{job_helper_filename}" <<'FLYT_JOB_HELPER_EOF'
-{job_helper}
-FLYT_JOB_HELPER_EOF
-FLYT_HELPER=("$PYTHON_BIN" "$ROOT_DIR/{job_helper_filename}")
+FLYT_HELPER=("$PYTHON_BIN" -m ytsaurus_flyt.run_scripts.application.flyt_job_helper)
 
 if [ -z "${{YT_OPERATION_ID:-}}" ]; then
     echo "ERROR: YT_OPERATION_ID must be set for application mode" 1>&2
