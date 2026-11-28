@@ -58,7 +58,7 @@ flink_config_override:
 
 ## Layers
 
-The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build-layer <names>`: `base` (CPython, a JRE and PyFlink) and `flyt` (the code flyt runs inside the jobs). `flyt run` only references them. A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of the base layer. File names, how the layers reach the jobs and pre-built layers are described in [docs/layers.md](docs/layers.md).
+The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build-layer <names>`: `base` (CPython, a JRE and PyFlink), `flyt` (the code flyt runs inside the jobs) and `user_deps` (the pipeline's own Python packages). `flyt run` only references them. A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of the base layer. File names, how the layers reach the jobs and pre-built layers are described in [docs/layers.md](docs/layers.md).
 
 ## Cluster modes
 
@@ -78,7 +78,7 @@ Conceptually, application mode is a standalone Flink cluster on Kubernetes in ap
 | Command | Description |
 |---------|-------------|
 | `flyt run <script>` | Build wheel, submit [Vanilla](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/vanilla) job |
-| `flyt build-layer <names>` | Build SquashFS layers of the active profile (`base`, `flyt`) and upload them ([docs/layers.md](docs/layers.md)); `--force` rebuilds existing ones |
+| `flyt build-layer <names>` | Build SquashFS layers of the active profile (`base`, `flyt`, `user_deps`) and upload them ([docs/layers.md](docs/layers.md)); `--force` rebuilds existing ones |
 | `flyt validate` | Check profile, layers, tools (`unzip`), optional connectivity |
 | `flyt jobshell` | Interactive shell into a running job (needs `tornado`) |
 | `flyt ui` | Print the Flink Web UI URL of a running flyt operation (`--wait`, `--open`) |
