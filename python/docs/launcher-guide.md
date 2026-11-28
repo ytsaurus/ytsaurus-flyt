@@ -1,0 +1,92 @@
+# Launching flyt jobs without flyt
+
+`flyt run` builds a Vanilla operation from a profile. A launcher that has no flyt of its own, such as a Query Tracker
+engine, builds that operation itself, in the terms of YT's
+[operation spec](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/vanilla). flyt neither sees nor
+checks that spec. This guide has three parts:
+
+- [The cluster environment](#the-cluster-environment): the document the launcher reads its settings from.
+- [What the jobs require](#what-the-jobs-require): what flyt's code in the jobs reads. This is the interface between
+  a launcher and the `flyt` layer, YT only carries it; a job that gets it wrong fails.
+- [How flyt builds the operation](#how-flyt-builds-the-operation): the rest of flyt's own spec, for reference. A
+  launcher may follow it or decide otherwise.
+
+## The cluster environment
+
+The [environment document](../README.md#cluster-environment) (`//sys/flink/environment` unless configured otherwise).
+The launcher lays the options of its run over it, the way flyt lays a profile: a value of the run wins, mappings
+merge key by key, lists are replaced.
+The service field `version` (1 today) is there for incompatible changes of the document.
+
+| Field | Used for |
+|---|---|
+| `squashfs_layer_dirs.flyt`, `flyt_version` | required: the flyt layer `<flyt>/flyt-<flyt_version>.squashfs` and the job command `<flyt>/flyt-bootstrap-<flyt_version>.sh`. `flyt build-layer flyt` of that version uploads both |
+| `squashfs_layer_dirs.base`, `flink_version`, `runtime_python_version` | the base layer: `<base>/base-v1-flink-<flink_version>-py<runtime_python_version>.squashfs`, and `<base>/flyt_unsquashfs` next to it |
+| `pre_built_layer_paths` | the base layers instead, when set |
+| `flink_config_override`, `base_flink_conf_path` | Flink options of every run. The launcher reads the file (a Flink `config.yaml`, nested or flat keys), lays the keys of `flink_config_override` over it and passes the flat result as `flink_options` of `FLYT_JOB` |
+| `jar_scan_folder`, `runtime_jar_basenames`, `extra_file_paths` | files of every task: the latest `<basename>-<version>.jar` of each basename in the folder, and the listed files |
+| `cluster_mode`, `sidecar_command`, `discovery_timeout` | `FLYT_JOB` (`minicluster`, empty and 300 when absent); the mode decides the tasks of the operation |
+| `job_yt_proxy` | `FLYT_YT_PROXY` in `application` mode: an HTTP proxy address the jobs can reach. A launcher that talks to YT through such a proxy may pass its own when the field is absent |
+| `max_failed_job_count` | the operation's limit; flyt's default is 10, or `max(10, 5 * flyt.taskmanager.replicas)` in `application` mode |
+| `extra_environment`, `network_project` | passed to every task as they are |
+
+## What the jobs require
+
+- `command` of every task: `bash flyt-bootstrap-<flyt_version>.sh`, with that file in `file_paths`. The file is a
+  copy of flyt's `run_scripts/bootstrap.sh`, and `flyt run` starts its jobs the same way.
+- The layers, from the bottom: base, flyt.
+  - Without `pre_built_layer_paths`: the layer files and `flyt_unsquashfs` in `file_paths`, and the file names of
+    the layers (not of the helper) in `FLYT_SQUASHFS_LAYERS`, space-separated, in that order.
+  - With them: `layer_paths` with the flyt layer first, then the pre-built ones as listed, and no
+    `FLYT_SQUASHFS_LAYERS`.
+- The tasks: one task in `minicluster` mode, under any name. In `application` mode the tasks are named
+  `jobmanager` (one job) and `taskmanager`: a TaskManager finds the JobManager as the running job of the task
+  `jobmanager` of its operation.
+- `YT_TOKEN` (and `YT_USER` where needed) of the user the jobs act for in the operation's `secure_vault`.
+- The JARs and extra files of the environment in `file_paths`.
+- The environment of a task:
+
+| Variable | Value |
+|---|---|
+| `FLYT_JOB` | JSON, every key required: `command` (string, the job's command line), `service_name` (string), `cluster_mode` (`minicluster` or `application`), `sidecar_command` (string, may be empty), `discovery_timeout` (seconds, integer), `flink_options` (flat mapping of strings: the options the launcher takes as given, e.g. the environment's) |
+| `FLYT_ROLE` | `jobmanager` or `taskmanager`, as the task is named; unset in `minicluster` mode |
+| `FLYT_FLINK_CONF` | optional JSON of Flink options that go over `flink_options`, e.g. those of one query; nested or flat keys |
+| `FLYT_SQUASHFS_LAYERS` | the layers that travel as files, see above |
+| `FLYT_PYTHON_VERSION` | `runtime_python_version`, when set; read with `pre_built_layer_paths`: the jobs run `/usr/bin/python<version>` unless `extra_environment` sets `PYTHON_BIN` |
+| `FLYT_YT_PROXY` | `application` mode: the YT HTTP proxy as the jobs reach it, for JobManager discovery |
+| `YT_ALLOW_HTTP_REQUESTS_TO_YT_FROM_JOB` | `1` |
+
+### The job
+
+`command` of `FLYT_JOB` is what Flink's Python driver gets: a script and its arguments, or `-m <module>` and its
+arguments. It runs in the directory `python` of the sandbox, so a file of the operation is `../<name>` from there.
+
+- Python code of the launcher's own: a wheel in `file_paths` named `service.whl`. The job unpacks it into that
+  directory, and `command` names a script inside it.
+- Flink SQL: the script is one more file of every task, named `script.sql`, and the job is flyt's SQL runner:
+  `"command": "-m ytsaurus_flyt.sql_runner ../script.sql"`, with the runner's arguments after it and `service_name`
+  `flyt_sql_job`; no wheel is needed. The runner reports its progress on stderr as `FLYT_SQL {json}` lines, see
+  [sql.md](sql.md#progress).
+
+## How flyt builds the operation
+
+- `jobmanager` has `gang_options: {}`: a JobManager failure restarts the whole operation with a new incarnation,
+  and TaskManagers look for the JobManager of their own incarnation. `taskmanager` is not a gang task: a lost
+  TaskManager is restarted alone and Flink restarts the job.
+- The task of `minicluster` mode is named `flink_minicluster`.
+- Every task has `copy_files: true` (the job changes its files in the sandbox), `memory_reserve_factor: 1.0` and
+  `max_speculative_job_count_per_task: 0`; with `layer_paths` also `tmpfs_path: "."`.
+- `max_failed_job_count`, `network_project` and `extra_environment` come from the environment, see the table above.
+- Resources come from the Flink options of the run, that is `flink_options` with the options of `FLYT_FLINK_CONF`
+  over them:
+
+| Task | `cpu_limit` | `memory_limit` | `job_count` |
+|---|---|---|---|
+| `flink_minicluster`, `taskmanager` | `flyt.taskmanager.cpu.cores`, else `taskmanager.numberOfTaskSlots`, else 2 | `taskmanager.memory.process.size`, else `4g` | `flyt.taskmanager.replicas`, else 1 (`taskmanager` only) |
+| `jobmanager` | `flyt.jobmanager.cpu.cores`, else 2 | `jobmanager.memory.process.size`, else `2560m` | 1 |
+
+A memory size is a number with an optional suffix `b`, `k`, `kb`, `m`, `mb`, `g` or `gb` (binary units); flyt accepts
+no other form of Flink's. The job computes its `config.yaml` from the same options whatever the limits of its
+container are, so a container smaller than `*.memory.process.size` is killed for memory. The job also checks the
+options and exits with `Flink configuration: ...` when they are invalid, for example another `taskmanager.memory.*`
+key without `taskmanager.memory.process.size`: such a run fails in the job, after it was scheduled.

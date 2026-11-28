@@ -75,24 +75,30 @@ Profiles encapsulate cluster proxy/pool, paths, layers, etc.; every profile key 
 #### Layers
 What the layers are for and how to build them is in [docs/layers.md](docs/layers.md); here is what is inside. The base layer holds CPython (`python-dist/`), a JRE (`java/`) and PyFlink (`python-runtime/`, with Flink's distribution inside it: the job links `flink/` to it); it is built in containers where you run `flyt` and uploaded under a name made of its Flink and Python versions, so exec nodes do not run `pip` per YT job.
 
+#### Job command
+Every task of every operation has the same command, the script `run_scripts/bootstrap.sh`: it unpacks the layers when they are files, picks the interpreter and starts `python -m ytsaurus_flyt.job` from the `flyt` layer. That entry point reads the job from the environment (`FLYT_JOB`, `FLYT_ROLE`, the optional `FLYT_FLINK_CONF` of one run), resolves the Flink configuration, assembles the role's run script from `run_scripts/` (`run_script.py`) and replaces itself with it. `bootstrap.sh` is plain bash because it runs before anything of flyt is found: layers that travel as files are not unpacked yet, and with layers YT has mounted the interpreter and flyt's package still have to be located. `flyt build-layer flyt` uploads a copy of it next to the layer as `flyt-bootstrap-<flyt version>.sh`, and the command of a task is `bash flyt-bootstrap-<flyt version>.sh` with that file among the operation's files, for `flyt run` and for a launcher without flyt alike. Nothing in the operation's spec depends on flyt's code, which is what lets another launcher build it ([docs/launcher-guide.md](docs/launcher-guide.md)).
+
 #### flyt layer
-The code flyt runs inside the jobs (`run_scripts/**/*.py`) is not part of the operation's command: the `flyt` layer puts flyt's package into `python-runtime/`, on top of the base layer's packages, and the run scripts call it with `python -m ytsaurus_flyt...`. The pure-Python packages that code imports (`sqlparse` for the SQL runner) are copied next to it from the client's installation. The file is named by the flyt version; a flyt under development uploads it on every run. The package root imports nothing eagerly, so the in-job modules load without the YTsaurus client and the CLI's dependencies.
+The `flyt` layer puts flyt's package into `python-runtime/`, on top of the base layer's packages: the job entry point, the run script fragments and the helpers they call with `python -m ytsaurus_flyt...`. The packages that code imports (`PyYAML`, `sqlparse`) are copied next to it from the client's installation, Python files only. The file is named by the flyt version; a flyt under development uploads it on every run. The package root imports nothing eagerly, so the in-job modules load without the YTsaurus client and the CLI's dependencies.
 
 #### user_deps layer
 The profile's own packages are installed into `python-runtime/` of a third layer, between the base and flyt ones. The base layer's node lists its packages (`@flyt_packages`): they constrain the build and are dropped from the result. The layer's node keeps what it was built from (`@flyt_user_deps`), which `flyt run` compares with the profile.
 
 #### Delivery to YT jobs
-The layers flyt builds travel as operation files and `common/01_unpack_runtime_squashfs.sh` unpacks them into the sandbox in order, a later layer over the earlier ones; this works with any job environment of the exec nodes. With `pre_built_layer_paths` YT mounts the layers itself ([`layer_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options), exec nodes with Porto) and nothing is unpacked.
+The layers flyt builds travel as operation files and `bootstrap.sh` unpacks them into the sandbox in order, a later layer over the earlier ones; this works with any job environment of the exec nodes. With `pre_built_layer_paths` YT mounts the layers itself ([`layer_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options), exec nodes with Porto) and nothing is unpacked.
 
 #### Interpreter and Java
-`common/02_prepare_flink_home.sh` picks them by the rule of [docs/layers.md](docs/layers.md#python-and-java), looking for the bundled `python-dist/` in the sandbox and at `/`. The job adds the interpreter to `config.yaml` as `python.executable`, since only it knows the path.
+`bootstrap.sh` picks them by the rule of [docs/layers.md](docs/layers.md#python-and-java), looking for the bundled `python-dist/` in the sandbox and at `/`. The job writes the interpreter into `config.yaml` as `python.executable`, since only it knows the path.
 
 #### JARs
 Resolved by basename under `jar_scan_folder` and staged as operation files into `flink/lib` ([README](README.md#jars)).
 
 ## Code layout
 
-The code is split so the CLI, YTsaurus submission, and layer/image build logic can be tested independently. YT job bootstrap is concatenated bash from `run_scripts/`: `common/` prepares the sandbox for every role, then `minicluster/run.sh` or the `application/` fragments with one entry script per role (`jobmanager.sh`, `taskmanager.sh`). `sizing` sizes one TaskManager from the Flink configuration, `application` resolves the application cluster's YT resources from it, `minicluster` the MiniCluster job; the last two build the `config.yaml` of their YT jobs from what `flink_conf` shares between the modes: flyt's defaults, the user's Flink configuration and the keys flyt owns.
+The code is split so the CLI, YTsaurus submission, and layer/image build logic can be tested independently. 
+- The run script of a YT job is concatenated bash from `run_scripts/`, assembled inside the job: `common/` prepares the sandbox for every role, then `minicluster/run.sh` or the `application/` fragments with one entry script per role (`jobmanager.sh`, `taskmanager.sh`). 
+- `sizing` sizes one TaskManager from the Flink configuration, `application` resolves the application cluster's YT resources from it, `minicluster` the MiniCluster job; the last two build the `config.yaml` of their YT jobs from what `flink_conf` shares between the modes: flyt's defaults, the user's Flink configuration and the keys flyt owns.
+- `job` is the entry point of every YT job and `sql_runner` the job of a SQL script (`sql_job` ships the script); both run from the `flyt` layer.
 ```mermaid
 graph LR
     subgraph cli[CLI]
@@ -111,8 +117,13 @@ graph LR
     subgraph launch[Launch]
         L[launcher] --> sp[spec]
     end
+    subgraph injob[In the YT job]
+        j[job] --> rs[run_script]
+        sr[sql_runner]
+    end
     cli --> L
     sp --> app & mc & fc
+    j --> app & mc & fc
     cli -- build-layer, wheel --> build
     L --> build
 

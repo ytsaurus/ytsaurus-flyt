@@ -20,6 +20,7 @@ from ytsaurus_flyt.layer_builder import (
     flyt_layer_path,
     squashfs_layer_paths,
 )
+from ytsaurus_flyt.run_script import bootstrap_script
 
 DIRS = {"base": "//home/flyt/layers/base", "flyt": "//home/flyt/layers/flyt"}
 BASE = dict(squashfs_layer_dirs=DIRS, flink_version="1.20.1")
@@ -79,6 +80,10 @@ def test_released_layers_of_a_run_must_be_on_the_cluster(monkeypatch):
     yt.exists.return_value = False
     with pytest.raises(LayerNotFoundError, match="flyt build-layer"):
         squashfs_layer_paths(yt, cfg)
+    # the job command of the flyt layer is checked with it
+    yt.exists.side_effect = lambda path: path.endswith(".squashfs")
+    with pytest.raises(LayerNotFoundError, match="flyt-bootstrap-"):
+        squashfs_layer_paths(yt, cfg)
 
 
 def test_a_flyt_under_development_runs_with_a_layer_of_its_own(monkeypatch):
@@ -96,15 +101,15 @@ def test_a_flyt_under_development_runs_with_a_layer_of_its_own(monkeypatch):
         tmp_dir = run_cfg.squashfs_layer_dirs["flyt"]
         assert tmp_dir.startswith("//tmp/flyt_") and run_cfg.squashfs_layer_dirs["base"] == DIRS["base"]
         assert uploaded == [f"{tmp_dir}/flyt-0.3.1.squashfs"]
+        yt.write_file.assert_called_once_with(f"{tmp_dir}/flyt-bootstrap-0.3.1.sh", bootstrap_script().encode())
         yt.remove.assert_not_called()
     yt.remove.assert_called_once_with(tmp_dir, recursive=True, force=True)
     with layer_builder.working_copy_flyt_layer(yt, cfg) as other_run:
         assert other_run.squashfs_layer_dirs["flyt"] != tmp_dir
 
 
-def test_pre_built_base_takes_the_flyt_layer_only_when_its_directory_is_set(monkeypatch):
+def test_pre_built_base_takes_the_flyt_layer(monkeypatch):
     monkeypatch.setattr(layer_builder, "flyt_is_under_development", lambda: False)
-    assert squashfs_layer_paths(MagicMock(), FlytConfig(pre_built_layer_paths=["//porto/base"])) == []
     cfg = FlytConfig(pre_built_layer_paths=["//porto/base"], squashfs_layer_dirs={"flyt": "//home/flyt/layers/flyt"})
     assert squashfs_layer_paths(MagicMock(), cfg) == [flyt_layer_path(cfg)]
 
@@ -115,8 +120,11 @@ def test_flyt_layer_holds_the_package_with_its_job_scripts(monkeypatch, tmp_path
     def fake_mksquashfs(rootfs_dir, output_path, compression):
         runtime = tmp_path.joinpath(rootfs_dir, "python-runtime")
         packed["files"] = sorted(str(p.relative_to(runtime)) for p in runtime.rglob("*") if p.is_file())
-        # what the SQL runner needs is importable from the layer alone
-        code = f"import sys; sys.path.insert(0, {str(runtime)!r}); import sqlparse, ytsaurus_flyt.sql_runner"
+        # the job entry point and the SQL runner import from the layer alone; PyYAML without its C extension
+        code = (
+            f"import sys; sys.path.insert(0, {str(runtime)!r}); "
+            "import sqlparse, yaml, ytsaurus_flyt.job, ytsaurus_flyt.sql_runner; assert not yaml.__with_libyaml__"
+        )
         packed["import"] = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True)
 
     monkeypatch.setattr(layer_builder, "_run_mksquashfs", fake_mksquashfs)
@@ -124,8 +132,9 @@ def test_flyt_layer_holds_the_package_with_its_job_scripts(monkeypatch, tmp_path
     assert "ytsaurus_flyt/run_scripts/application/flyt_job_helper.py" in packed["files"]
     assert "ytsaurus_flyt/run_scripts/minicluster/flyt_minicluster.py" in packed["files"]
     assert "ytsaurus_flyt/sql_runner.py" in packed["files"]
-    assert "sqlparse/__init__.py" in packed["files"]
-    assert not any("__pycache__" in f or f.startswith("bin/") for f in packed["files"])
+    assert "ytsaurus_flyt/run_scripts/bootstrap.sh" in packed["files"]
+    assert "sqlparse/__init__.py" in packed["files"] and "yaml/__init__.py" in packed["files"]
+    assert not any("__pycache__" in f or f.startswith("bin/") or f.endswith(".so") for f in packed["files"])
     assert packed["import"].returncode == 0, packed["import"].stderr
 
 
@@ -264,6 +273,31 @@ def test_user_deps_build_is_skipped_for_a_current_layer_and_needs_the_base_packa
     yt.get_attribute.return_value = None  # a base layer built before flyt recorded its packages
     with pytest.raises(ValueError, match="flyt build-layer base --force"):
         layer_builder.ensure_user_deps_layer(yt, cfg)
+
+
+def test_flyt_layer_is_uploaded_with_its_job_command_next_to_it(monkeypatch):
+    monkeypatch.setattr(ytsaurus_flyt, "__version__", "0.3.1")
+    monkeypatch.setattr(layer_builder, "build_flyt_squashfs", lambda _cfg, _out: None)
+    monkeypatch.setattr(layer_builder, "upload_squashfs_layer", lambda *a: None)
+    yt = MagicMock()
+    yt.exists.return_value = False
+    assert layer_builder.ensure_flyt_layer(yt, FlytConfig(**BASE)) == "//home/flyt/layers/flyt/flyt-0.3.1.squashfs"
+    yt.write_file.assert_called_once_with(
+        "//home/flyt/layers/flyt/flyt-bootstrap-0.3.1.sh", bootstrap_script().encode()
+    )
+
+    # a layer left by an earlier flyt of this version gets the job command without a rebuild
+    monkeypatch.setattr(layer_builder, "build_flyt_squashfs", lambda _cfg, _out: pytest.fail("rebuilt"))
+    yt = MagicMock()
+    yt.exists.side_effect = lambda path: path.endswith(".squashfs")
+    layer_builder.ensure_flyt_layer(yt, FlytConfig(**BASE))
+    yt.write_file.assert_called_once_with(
+        "//home/flyt/layers/flyt/flyt-bootstrap-0.3.1.sh", bootstrap_script().encode()
+    )
+    yt = MagicMock()
+    yt.exists.return_value = True
+    layer_builder.ensure_flyt_layer(yt, FlytConfig(**BASE))
+    yt.write_file.assert_not_called()
 
 
 def test_base_layer_is_built_only_when_missing_or_forced(monkeypatch):

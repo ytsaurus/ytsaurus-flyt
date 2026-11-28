@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ytsaurus-flyt"
-version = "0.3.1.dev0"
+version = "0.3.1"
 description = "Launch PyFlink jobs on YTsaurus Vanilla operations"
 keywords = ["flink", "pyflink", "ytsaurus", "vanilla-operations", "data-pipeline"]
 readme = "README.md"
@@ -58,7 +58,7 @@ where = ["src"]
 include = ["ytsaurus_flyt*"]
 
 [tool.setuptools.package-data]
-ytsaurus_flyt = ["run_scripts/**/*.sh", "run_scripts/**/*.py"]
+ytsaurus_flyt = ["run_scripts/*.sh", "run_scripts/**/*.sh", "run_scripts/**/*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
