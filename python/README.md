@@ -117,6 +117,29 @@ With `--wheel` only, pass the script path as it appears inside the unpacked whee
 
 `-d` / `--detach` submits the operation, waits until it materializes, prints the tracking link and exits. Use `flyt ui --wait` afterwards to find the Flink Web UI. Add `--cache-wheel` to reuse the uploaded wheel across runs (needs `wheel_cache_prefix` in the profile).
 
+### Flink SQL scripts
+
+`flyt run script.sql` runs a Flink SQL script: flyt's runner ([`sql_runner.py`](src/ytsaurus_flyt/sql_runner.py))
+becomes the job, the script travels as a file of the operation, and there is no service wheel.
+Arguments after the script go to the runner: `--row-limit N`.
+Statements are split on `;` outside quotes and comments and executed on a `TableEnvironment`:
+
+| Statement | Handling |
+|---|---|
+| Leading `SET 'k' = 'v'` | Applied over the job's Flink configuration when the `TableEnvironment` is created |
+| Later `SET` | `TableConfig` option |
+| DDL, `USE`, `LOAD`, `ADD JAR` | Executed immediately |
+| `SHOW`, `DESCRIBE`, `EXPLAIN` | Printed to the job log |
+| `SELECT` / `WITH` / `VALUES` | Collected on the driver (`--row-limit`, default 1000) and echoed to the job log |
+| `INSERT INTO` | Batched into one statement set and submitted as a single job after the script |
+| `EXECUTE STATEMENT SET BEGIN ... END`, `CREATE TABLE ... AS SELECT`, other statements that submit a job | Submitted as its own job |
+
+`execution.runtime-mode` comes from a leading `SET` or from the job's Flink configuration
+(`-D execution.runtime-mode=batch`); the default is streaming. The runner waits for the jobs it submitted.
+Progress is reported on stderr as `FLYT_SQL {json}` lines (`query_result`, `job_submitted`, `statement_failed` with the error, ...).
+The runner and `sqlparse` come with the `flyt` layer; pre-built layers without it must hold flyt's package with its dependencies.
+See [examples/simple_sql](examples/simple_sql).
+
 ## JARs
 
 JAR filenames follow `<basename>-<version>.jar`. Place them under `jar_scan_folder` and list the basenames in `runtime_jar_basenames`; resolution picks the latest semver per basename, and the JARs are staged as [`file_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options) into `flink/lib` at runtime.
