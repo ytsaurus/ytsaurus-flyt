@@ -15,9 +15,9 @@ def mock_yt_client():
     return MagicMock()
 
 
-def test_launch_rejects_squashfs_without_runtime_packages(mock_yt_client):
-    cfg = FlytConfig(runtime_python_packages=[])
-    with pytest.raises(ValueError, match="runtime_python_packages"):
+def test_launch_rejects_a_profile_without_a_base_layer(mock_yt_client):
+    cfg = FlytConfig()
+    with pytest.raises(ValueError, match="squashfs_layer_dirs.base"):
         launch_vanilla_job(
             cfg,
             mock_yt_client,
@@ -27,8 +27,8 @@ def test_launch_rejects_squashfs_without_runtime_packages(mock_yt_client):
         )
 
 
-def test_launch_rejects_squashfs_without_runtime_python_version(mock_yt_client):
-    cfg = FlytConfig(runtime_python_packages=["apache-flink==1.20.1"], runtime_python_version="")
+def test_launch_rejects_a_base_layer_without_runtime_python_version(mock_yt_client):
+    cfg = FlytConfig(squashfs_layer_dirs={"base": "//l"}, flink_version="1.20.1", runtime_python_version="")
     with pytest.raises(ValueError, match="runtime_python_version"):
         launch_vanilla_job(
             cfg,
@@ -49,35 +49,38 @@ def test_launch_passes_the_cluster_and_the_client_to_the_spec(monkeypatch):
         raise RuntimeError("stop here")
 
     monkeypatch.setattr(launcher_module, "proxy_url_from_client", lambda _c: "http://proxy")
-    monkeypatch.setattr(launcher_module, "require_squashfs_runtime_config", lambda _c: None)
+    monkeypatch.setattr(launcher_module, "require_layer_config", lambda _c: None)
     monkeypatch.setattr(launcher_module, "get_secure_credentials", lambda *a, **k: {})
     monkeypatch.setattr(launcher_module, "upload_service_wheel", lambda *a, **k: contextlib.nullcontext("//tmp/w.whl"))
-    monkeypatch.setattr(
-        launcher_module, "resolve_flink_lib_jars", lambda *a, **k: MagicMock(yt_paths=[], extra_runtime_basenames=[])
-    )
-    monkeypatch.setattr(launcher_module, "partition_flink_lib_jars_for_delivery", lambda *a, **k: ([], []))
-    monkeypatch.setattr(launcher_module, "ensure_runtime_layer", lambda *a, **k: "//home/l.squashfs")
-    monkeypatch.setattr(launcher_module, "ensure_unsquashfs_tool_remote", lambda *a, **k: "//home/unsquashfs")
+    monkeypatch.setattr(launcher_module, "resolve_flink_lib_jars", lambda *a, **k: MagicMock(yt_paths=[]))
+    monkeypatch.setattr(launcher_module, "squashfs_layer_paths", lambda *a, **k: ["//home/l.squashfs"])
     monkeypatch.setattr(launcher_module, "build_vanilla_operation_spec", fake_build)
     client = MagicMock()
     cfg = FlytConfig(
         service_name="svc",
         cluster_mode="application",
-        squashfs_layer_delivery="sandbox_unpack",
         flink_config_override={"flyt.taskmanager.cpu.cores": "4"},
+        squashfs_layer_dirs={"base": "//home/layers"},
     )
     with pytest.raises(RuntimeError, match="stop here"):
         launch_vanilla_job(cfg, client, "pipeline.py", "pool", wheel_path="w.whl")
     # the cluster is resolved once, before anything is built; the client resolves the jobs' proxy
     assert captured["cluster"].resources.taskmanager_size.cpu == 4
     assert captured["yt_client"] is client
+    # the layers and the unsquashfs helper travel as files and are unpacked in the sandbox
+    assert captured["unpack_squashfs_layers"] == ["//home/l.squashfs"]
+    assert captured["operation_params"].file_paths[:2] == [
+        "//home/l.squashfs",
+        "//home/layers/flyt_unsquashfs",
+    ]
+    assert captured["operation_params"].layer_paths == []
 
 
 def test_launch_reports_an_invalid_flink_configuration_before_building(monkeypatch):
     from ytsaurus_flyt import launcher as launcher_module
 
     monkeypatch.setattr(launcher_module, "proxy_url_from_client", lambda _c: "http://proxy")
-    monkeypatch.setattr(launcher_module, "require_squashfs_runtime_config", lambda _c: None)
+    monkeypatch.setattr(launcher_module, "require_layer_config", lambda _c: None)
     monkeypatch.setattr(launcher_module, "get_secure_credentials", lambda *a, **k: pytest.fail("went on"))
     cfg = FlytConfig(service_name="svc", flink_config_override={"taskmanager.memory.process.size": "lots"})
     with pytest.raises(FlinkConfigError, match="not a memory size"):

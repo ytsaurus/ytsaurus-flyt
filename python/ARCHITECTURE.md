@@ -15,7 +15,7 @@ One YT job, PyFlink starts the MiniCluster inside the script's JVM.
 ```mermaid
 flowchart LR
     subgraph Client
-        A[flyt run / install / build-layer]
+        A[flyt run / build-layer]
     end
     subgraph Cypress
         W[service wheel]
@@ -35,7 +35,7 @@ A gang JobManager YT job plus N TaskManager YT jobs that find it through the YT 
 ```mermaid
 flowchart LR
     subgraph Client
-        A[flyt run / install / build-layer]
+        A[flyt run / build-layer]
     end
     subgraph Cypress
         W[service wheel]
@@ -73,16 +73,16 @@ The JobManager is a gang YT job, so its failure restarts the whole cluster with 
 Profiles encapsulate cluster proxy/pool, paths, layers, etc.; every profile key is a field of the launch configuration.
 
 #### SquashFS runtime
-The SquashFS runtime is built where you run `flyt` (Docker/Podman + `mksquashfs`), keyed by hash and cached on Cypress so exec nodes do not run `pip` per YT job. 
+The base layer is built by `flyt build-layer base` where you run `flyt` (Docker/Podman) and uploaded to Cypress under a name made of its Flink and Python versions, so exec nodes do not run `pip` per YT job and `flyt run` only references it. It bundles CPython (`python-dist/`), a JRE (`java/`) and PyFlink (`python-runtime/`, `flink/`).
 
 #### Delivery to YT jobs
-[`layer_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options) — for production clusters (mount SquashFS on the node) — or `sandbox_unpack` — for local (Kind) clusters where porto support is not available (upload `.squashfs` as a file and unpack in the sandbox). 
+The layers flyt builds travel as operation files and `common/01_unpack_runtime_squashfs.sh` unpacks them into the sandbox in order, a later layer over the earlier ones; this works with any job environment of the exec nodes. With `pre_built_layer_paths` YT mounts the layers itself ([`layer_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options), exec nodes with Porto) and nothing is unpacked.
 
-#### Service wheel
-Wheels in the layer target `runtime_python_version`; `python_bin` on workers must match that ABI.
+#### Interpreter and Java
+`common/02_prepare_flink_home.sh` picks the bundled CPython and JRE when the base layer has them (in the sandbox, or at `/` when mounted; a `JAVA_HOME` of `extra_environment` wins over the JRE); a pre-built base runs `PYTHON_BIN` of `extra_environment` (`/usr/bin/python<runtime_python_version>` when unset) with its `JAVA_HOME`. The job adds the interpreter to `config.yaml` as `python.executable`, since only it knows the path.
 
 #### JARs
-List basenames in `embed_squashfs_layer_jar_basenames` (inside the layer) and/or `runtime_jar_basenames` (staged as [`file_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options) to `flink/lib`). Resolution picks the latest semver per basename under `jar_scan_folder`.
+List basenames in `runtime_jar_basenames`: they are staged as [`file_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options) to `flink/lib`. Resolution picks the latest semver per basename under `jar_scan_folder`.
 
 ## Code layout
 
@@ -95,8 +95,7 @@ graph LR
         m --> vc[validate_config]
     end
     subgraph build[Build]
-        lb[layer_builder] --> jlib[flink_lib_jars]
-        lb --> wu[wheel_utils]
+        lb[layer_builder] --> wu[wheel_utils]
     end
     subgraph conf[Flink configuration]
         app[application] --> sz[sizing]
@@ -108,8 +107,8 @@ graph LR
     end
     cli --> L
     sp --> app & mc & fc
-    cli -- install, build-layer, wheel --> build
+    cli -- build-layer, wheel --> build
     L --> build
 
 ```
-Not drawn: `config` and `models`, used by almost every module; `ui_tracker` and `jobshell_resolve`, which find the Flink UI and the driver job of a running operation for `flyt run`, `flyt ui` and `flyt jobshell`; and the helpers `job_proxy` (the YT proxy of application-mode jobs), `yt_client`, `credentials`, `cli_helpers`, `container_runtime` and `jar_utils`; `__init__` only re-exports the public API.
+Not drawn: `config` and `models`, used by almost every module; `ui_tracker` and `jobshell_resolve`, which find the Flink UI and the driver job of a running operation for `flyt run`, `flyt ui` and `flyt jobshell`; and the helpers `job_proxy` (the YT proxy of application-mode jobs), `yt_client`, `credentials`, `cli_helpers`, `container_runtime`, `flink_lib_jars` and `jar_utils`; `__init__` only re-exports the public API.

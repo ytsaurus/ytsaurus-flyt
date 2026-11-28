@@ -5,23 +5,18 @@ import tempfile
 
 import pytest
 
-from ytsaurus_flyt.config import DEFAULT_JAVA_HOME, ClusterMode, FlytConfig, require_squashfs_runtime_config
+from ytsaurus_flyt.config import ClusterMode, FlytConfig, require_layer_config
 
 
 class TestFlytConfig:
     def test_defaults(self):
         config = FlytConfig()
         assert config.jar_scan_folder == ""
-        assert config.embed_squashfs_layer_jar_basenames == []
         assert config.runtime_jar_basenames == []
-        assert config.java_home == DEFAULT_JAVA_HOME
-        assert config.python_bin == "/usr/bin/python3"
-        assert config.runtime_python_packages == []
+        assert config.flink_version == ""
         assert config.runtime_python_version == ""
-        assert config.squashfs_layer_cache_prefix == ""
+        assert config.squashfs_layer_dirs == {}
         assert config.squashfs_compression == "gzip"
-        assert config.squashfs_layer_delivery == "layer_paths"
-        assert config.squashfs_tools_cache_prefix == ""
         assert config.network_project is None
         assert config.max_failed_job_count is None  # the launcher picks the per-mode default
 
@@ -37,12 +32,13 @@ class TestFlytConfig:
         yaml_content = """
 jar_scan_folder: "//home/flink/libs"
 service_name: "my_service"
-embed_squashfs_layer_jar_basenames:
+runtime_jar_basenames:
   - flink-connector-yt
   - flink-yson
-runtime_python_packages:
-  - "apache-flink==1.20.1"
+flink_version: "1.20.1"
 runtime_python_version: "3.10"
+squashfs_layer_dirs:
+  base: //home/flyt/layers/base/
 """
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
             f.write(yaml_content)
@@ -53,47 +49,37 @@ runtime_python_version: "3.10"
 
         assert config.jar_scan_folder == "//home/flink/libs"
         assert config.service_name == "my_service"
-        assert config.embed_squashfs_layer_jar_basenames == ["flink-connector-yt", "flink-yson"]
-        assert config.runtime_python_packages == ["apache-flink==1.20.1"]
+        assert config.runtime_jar_basenames == ["flink-connector-yt", "flink-yson"]
+        assert config.flink_version == "1.20.1"
         assert config.runtime_python_version == "3.10"
+        assert config.squashfs_layer_dirs == {"base": "//home/flyt/layers/base"}
 
     def test_extra_environment(self):
         config = FlytConfig(extra_environment={"MY_VAR": "value"})
         assert config.extra_environment == {"MY_VAR": "value"}
 
-    def test_squashfs_delivery_and_tools_prefix(self):
-        config = FlytConfig(
-            squashfs_layer_delivery="sandbox_unpack",
-            squashfs_tools_cache_prefix="//home/flyt/tools",
-        )
-        assert config.squashfs_layer_delivery == "sandbox_unpack"
-        assert config.squashfs_tools_cache_prefix == "//home/flyt/tools"
+    def test_unknown_squashfs_layer(self):
+        with pytest.raises(ValueError, match="squashfs_layer_dirs"):
+            FlytConfig(squashfs_layer_dirs={"runtime": "//home/flyt/layers"})
 
-    def test_invalid_squashfs_delivery(self):
-        with pytest.raises(ValueError, match="squashfs_layer_delivery"):
-            FlytConfig(squashfs_layer_delivery="layer_path")
+    def test_base_layer_is_either_built_or_pre_built(self):
+        with pytest.raises(ValueError, match="pre_built_layer_paths"):
+            FlytConfig(squashfs_layer_dirs={"base": "//home/flyt/layers/base"}, pre_built_layer_paths=["//porto/base"])
 
     def test_invalid_squashfs_compression(self):
         with pytest.raises(ValueError, match="squashfs_compression"):
             FlytConfig(squashfs_compression="brotli")
 
-    def test_overlapping_embed_and_runtime_jar_basenames(self):
-        with pytest.raises(ValueError, match="embed_squashfs_layer_jar_basenames"):
-            FlytConfig(
-                embed_squashfs_layer_jar_basenames=["same"],
-                runtime_jar_basenames=["same"],
-            )
-
-    def test_normalize_embed_jar_list_from_string(self):
-        cfg = FlytConfig(embed_squashfs_layer_jar_basenames="flink-connector-yt")  # type: ignore[arg-type]
-        assert cfg.embed_squashfs_layer_jar_basenames == ["flink-connector-yt"]
+    def test_normalize_jar_list_from_string(self):
+        cfg = FlytConfig(runtime_jar_basenames="flink-connector-yt")  # type: ignore[arg-type]
+        assert cfg.runtime_jar_basenames == ["flink-connector-yt"]
 
     def test_to_dict_roundtrip_fields(self):
         cfg = FlytConfig(service_name="s", max_failed_job_count=3)
         d = cfg.to_dict()
         assert d["service_name"] == "s"
         assert d["max_failed_job_count"] == 3
-        assert "runtime_python_packages" in d
+        assert "flink_version" in d
 
     def test_from_yaml_warns_unknown_keys(self):
         yaml_content = """
@@ -113,36 +99,37 @@ jar_scan_folder: "//x"
 
     def test_from_yaml_squashfs_fields(self):
         yaml_content = """
-squashfs_layer_delivery: layer_paths
-squashfs_tools_cache_prefix: "//tmp/tools"
+squashfs_compression: zstd
 """
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
             f.write(yaml_content)
             f.flush()
             config = FlytConfig.from_yaml(f.name)
         os.unlink(f.name)
-        assert config.squashfs_layer_delivery == "layer_paths"
-        assert config.squashfs_tools_cache_prefix == "//tmp/tools"
+        assert config.squashfs_compression == "zstd"
 
 
-def test_require_squashfs_runtime_config_ok():
-    cfg = FlytConfig(
-        runtime_python_packages=["apache-flink==1.20.1"],
-        runtime_python_version="3.10",
-    )
-    require_squashfs_runtime_config(cfg)
+BASE = dict(squashfs_layer_dirs={"base": "//home/flyt/layers/base"}, flink_version="1.20.1")
 
 
-def test_require_squashfs_runtime_config_missing_packages():
-    with pytest.raises(ValueError, match="runtime_python_packages"):
-        require_squashfs_runtime_config(FlytConfig(runtime_python_packages=[]))
+def test_require_layer_config_ok():
+    require_layer_config(FlytConfig(**BASE, runtime_python_version="3.10"))
+    require_layer_config(FlytConfig(pre_built_layer_paths=["//porto/base"]))
 
 
-def test_require_squashfs_runtime_config_missing_version():
+def test_require_layer_config_missing_base_dir():
+    with pytest.raises(ValueError, match="squashfs_layer_dirs.base"):
+        require_layer_config(FlytConfig(flink_version="1.20.1", runtime_python_version="3.10"))
+
+
+def test_require_layer_config_missing_flink_version():
+    with pytest.raises(ValueError, match="flink_version"):
+        require_layer_config(FlytConfig(**{**BASE, "flink_version": ""}, runtime_python_version="3.10"))
+
+
+def test_require_layer_config_missing_version():
     with pytest.raises(ValueError, match="runtime_python_version"):
-        require_squashfs_runtime_config(
-            FlytConfig(runtime_python_packages=["apache-flink==1.20.1"], runtime_python_version="")
-        )
+        require_layer_config(FlytConfig(**BASE, runtime_python_version=""))
 
 
 class TestClusterModeConfig:

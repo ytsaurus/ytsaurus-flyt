@@ -8,7 +8,6 @@ from click.testing import CliRunner
 
 from ytsaurus_flyt.__main__ import cli
 from ytsaurus_flyt.config import FlytConfig
-from ytsaurus_flyt.profiles import default_cypress_base_path
 from ytsaurus_flyt.yt_client import env_yt_token
 
 
@@ -172,7 +171,7 @@ def test_validate_prints_profile_line(monkeypatch, tmp_path: Path) -> None:
     profiles = tmp_path / "profiles"
     profiles.mkdir(parents=True)
     (profiles / "myprof.yaml").write_text(
-        "proxy: http://cluster.example:80\npool: default\nruntime_python_packages: [apache-flink==1.20.1]\n",
+        "proxy: http://cluster.example:80\npool: default\nflink_version: 1.20.1\n",
         encoding="utf-8",
     )
     (tmp_path / "active").write_text("myprof\n", encoding="utf-8")
@@ -191,7 +190,7 @@ def test_profile_import_writes_and_overrides(monkeypatch, tmp_path: Path) -> Non
     monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
     src = tmp_path / "incoming.yaml"
     src.write_text(
-        "proxy: http://old.example:80\npool: oldpool\nruntime_python_packages: [apache-flink==1.20.1]\n",
+        "proxy: http://old.example:80\npool: oldpool\nflink_version: 1.20.1\n",
         encoding="utf-8",
     )
     runner = CliRunner()
@@ -219,7 +218,6 @@ def test_profile_import_writes_and_overrides(monkeypatch, tmp_path: Path) -> Non
     data = yaml.safe_load(out.read_text(encoding="utf-8"))
     assert data["proxy"] == "http://new.example:80"
     assert data["pool"] == "newpool"
-    assert data["cypress_base_path"] == default_cypress_base_path("imp1")
 
     list_result = runner.invoke(cli, ["profile", "list"], catch_exceptions=False)
     assert list_result.exit_code == 0
@@ -313,7 +311,12 @@ def test_run_detach_with_cache_wheel_opts_into_persistent(monkeypatch, tmp_path:
     monkeypatch.setattr("ytsaurus_flyt.__main__.make_yt_client", lambda _p: object())
 
     runner = CliRunner()
-    result = runner.invoke(cli, ["run", "-d", "--cache-wheel", "--wheel", "svc.whl", "x.py"], catch_exceptions=False)
+    args = ["run", "-d", "--cache-wheel", "--wheel", "svc.whl", "x.py"]
+    result = runner.invoke(cli, args, catch_exceptions=False)
+    assert result.exit_code != 0 and "--cache-wheel needs wheel_cache_prefix" in result.output
+    with open(tmp_path / "profiles" / "p1.yaml", "a", encoding="utf-8") as f:
+        f.write("wheel_cache_prefix: //home/wheels\n")
+    result = runner.invoke(cli, args, catch_exceptions=False)
     assert result.exit_code == 0
     assert captured["sync"] is False
     assert captured["cache_wheel"] is True

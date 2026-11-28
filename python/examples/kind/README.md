@@ -37,10 +37,8 @@ export YT_USER=admin
 flyt profile add kind-dev --proxy http://localhost:50005
 ```
 
-Edit `~/.config/flyt/profiles/kind-dev.yaml` and set **`squashfs_layer_delivery: sandbox_unpack`** (default `flyt profile add` is **`layer_paths`**, which fits production clusters; Kind needs unpack-in-sandbox).
-
 ```bash
-flyt install
+flyt build-layer base
 flyt run "examples/simple_wordcount/pipeline.py"
 ```
 

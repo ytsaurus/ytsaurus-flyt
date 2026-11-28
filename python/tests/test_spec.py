@@ -6,27 +6,27 @@ from ytsaurus_flyt.spec import MINICLUSTER_TASK, _build_run_script, build_vanill
 
 
 def test_build_run_script_squashfs_unpack_includes_unpack_fragment():
-    cfg = FlytConfig(python_bin="/usr/bin/python3")
+    cfg = FlytConfig()
     script = _build_run_script(
         "pipeline.py",
         cfg,
         "svc",
-        use_squashfs_sandbox_unpack=True,
+        unpack_squashfs_layers=["//layers/base.squashfs", "//layers/flyt 1.squashfs"],
         flink_config={},
     )
     assert "common/01_unpack_runtime_squashfs.sh" in script
+    assert "for _sq in base.squashfs 'flyt 1.squashfs'; do" in script
     assert script.index("common/00_set_essentials.sh") < script.index("common/01_unpack_runtime_squashfs.sh")
     assert "common/03_prepare_libs.sh" in script
-    assert script.index("common/02_prepare_squashfs.sh") < script.index("common/03_prepare_libs.sh")
+    assert script.index("common/02_prepare_flink_home.sh") < script.index("common/03_prepare_libs.sh")
 
 
 def test_build_run_script_uses_set_for_job_args():
-    cfg = FlytConfig(python_bin="/usr/bin/python3")
+    cfg = FlytConfig()
     script = _build_run_script(
         "pipeline.py --foo",
         cfg,
         "svc",
-        use_squashfs_sandbox_unpack=False,
         flink_config={},
     )
     assert "set --" in script
@@ -34,22 +34,21 @@ def test_build_run_script_uses_set_for_job_args():
 
 
 def test_build_run_script_squashfs_layer_paths_skips_unpack():
-    cfg = FlytConfig(python_bin="/usr/bin/python3")
+    cfg = FlytConfig()
     script = _build_run_script(
         "pipeline.py",
         cfg,
         "svc",
-        use_squashfs_sandbox_unpack=False,
         flink_config={},
     )
     assert "common/01_unpack_runtime_squashfs.sh" not in script
-    assert "common/02_prepare_squashfs.sh" in script
+    assert "common/02_prepare_flink_home.sh" in script
     assert "common/03_prepare_libs.sh" in script
-    assert script.index("common/02_prepare_squashfs.sh") < script.index("common/03_prepare_libs.sh")
+    assert script.index("common/02_prepare_flink_home.sh") < script.index("common/03_prepare_libs.sh")
 
 
 def test_build_vanilla_operation_spec_layer_paths_and_tmpfs():
-    config = FlytConfig(service_name="t", java_home="/jdk", python_bin="/py")
+    config = FlytConfig(service_name="t")
     op = OperationParams(
         file_paths=["//tmp/wheel.whl"],
         layer_paths=["//home/layers/runtime.squashfs"],
@@ -62,7 +61,6 @@ def test_build_vanilla_operation_spec_layer_paths_and_tmpfs():
         operation_params=op,
         cluster=resolve_flink_cluster(config),
         secure_vault={},
-        use_squashfs_sandbox_unpack=False,
     )
     spec = builder.build()
     task = spec["tasks"][MINICLUSTER_TASK]
@@ -71,8 +69,8 @@ def test_build_vanilla_operation_spec_layer_paths_and_tmpfs():
     assert "tmpfs_path" in task
 
 
-def test_build_vanilla_operation_spec_sandbox_unpack_no_layer_paths_in_task():
-    config = FlytConfig(service_name="t", java_home="/jdk", python_bin="/py")
+def test_build_vanilla_operation_spec_unpacked_layers_no_layer_paths_in_task():
+    config = FlytConfig(service_name="t")
     op = OperationParams(
         file_paths=["//layer.squashfs", "//tool", "//wheel.whl"],
         layer_paths=[],
@@ -85,7 +83,7 @@ def test_build_vanilla_operation_spec_sandbox_unpack_no_layer_paths_in_task():
         operation_params=op,
         cluster=resolve_flink_cluster(config),
         secure_vault={},
-        use_squashfs_sandbox_unpack=True,
+        unpack_squashfs_layers=["//layer.squashfs"],
     )
     spec = builder.build()
     task = spec["tasks"][MINICLUSTER_TASK]
@@ -94,7 +92,7 @@ def test_build_vanilla_operation_spec_sandbox_unpack_no_layer_paths_in_task():
 
 
 def test_build_vanilla_operation_spec_environment_no_hardcoded_flink_paths():
-    config = FlytConfig(service_name="t", java_home="/jdk", python_bin="/py")
+    config = FlytConfig(service_name="t")
     op = OperationParams(file_paths=[], pool="pool")
     builder = build_vanilla_operation_spec(
         title="x",
@@ -106,14 +104,15 @@ def test_build_vanilla_operation_spec_environment_no_hardcoded_flink_paths():
     )
     spec = builder.build()
     env = spec["tasks"][MINICLUSTER_TASK]["environment"]
-    assert env["JAVA_HOME"] == "/jdk"
+    assert "JAVA_HOME" not in env  # the bundled JRE, unless extra_environment names another Java
+    assert 'export JAVA_HOME="${JAVA_HOME:-$_root/java}"' in spec["tasks"][MINICLUSTER_TASK]["command"]
     assert "FLINK_HOME" not in env
     assert "FLINK_LIB_DIR" not in env
     assert env["YT_ALLOW_HTTP_REQUESTS_TO_YT_FROM_JOB"] == "1"
 
 
 def test_build_vanilla_operation_spec_java_opts_in_config_yaml():
-    config = FlytConfig(service_name="t", java_home="/jdk", python_bin="/py")
+    config = FlytConfig(service_name="t")
     op = OperationParams(file_paths=[], pool="pool")
     builder = build_vanilla_operation_spec(
         title="x",

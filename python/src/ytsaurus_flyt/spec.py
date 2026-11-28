@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+import posixpath
 import shlex
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 from yt.wrapper import YtClient
 from yt.wrapper.spec_builders import VanillaSpecBuilder
@@ -51,8 +52,8 @@ FAILED_JOBS_PER_TASKMANAGER = 5
 def flink_cluster(config: FlytConfig, flink_options: Mapping[str, str]) -> FlinkCluster:
     """The cluster of ``config.cluster_mode`` from the user's Flink options."""
     if config.is_application_cluster:
-        return application_cluster(config, flink_options)
-    return minicluster(config, flink_options)
+        return application_cluster(flink_options)
+    return minicluster(flink_options)
 
 
 def resolve_flink_cluster(config: FlytConfig, yt_client: Optional[YtClient] = None) -> FlinkCluster:
@@ -97,12 +98,12 @@ def _extract_service_name(job_command: str) -> str:
     return "unknown"
 
 
-def _script_fragments(*, use_squashfs_sandbox_unpack: bool, role: Optional[str]) -> List[str]:
+def _script_fragments(*, unpack_squashfs_layers: bool, role: Optional[str]) -> List[str]:
     """Ordered run-script fragments for a MiniCluster job or an application-mode role."""
     ordered = ["common/00_set_essentials.sh"]
-    if use_squashfs_sandbox_unpack:
+    if unpack_squashfs_layers:
         ordered.append("common/01_unpack_runtime_squashfs.sh")
-    ordered += ["common/02_prepare_squashfs.sh"]
+    ordered += ["common/02_prepare_flink_home.sh"]
     if role is not None:
         ordered.append("application/00_prepare_cluster_bins.sh")
     ordered += [
@@ -127,7 +128,7 @@ def _build_run_script(
     config: FlytConfig,
     service_name: str,
     *,
-    use_squashfs_sandbox_unpack: bool = False,
+    unpack_squashfs_layers: Sequence[str] = (),
     role: Optional[str] = None,
     flink_config: Mapping[str, str],
 ) -> str:
@@ -136,7 +137,9 @@ def _build_run_script(
     fmt: Dict[str, Any] = {
         "job_args": _job_args_for_shell(job_command),
         "service_name": service_name,
-        "python_bin": config.python_bin,
+        # The base layer's bundled CPython replaces it (common/02_prepare_flink_home.sh).
+        "python_bin": f"/usr/bin/python{config.runtime_python_version.strip() or '3'}",
+        "squashfs_layers": " ".join(shlex.quote(posixpath.basename(p)) for p in unpack_squashfs_layers),
         "rest_port": FLINK_REST_PORT,
         "flink_conf_yaml": render_flink_config_yaml(flink_config).rstrip("\n"),
     }
@@ -157,7 +160,7 @@ def _build_run_script(
             }
         )
 
-    for name in _script_fragments(use_squashfs_sandbox_unpack=use_squashfs_sandbox_unpack, role=role):
+    for name in _script_fragments(unpack_squashfs_layers=bool(unpack_squashfs_layers), role=role):
         script_path = _RUN_SCRIPTS_DIR / name
         result_script.append(f"echo 'Running {name}...' 1>&2")
         with open(script_path, encoding="utf-8") as script_file:
@@ -202,23 +205,21 @@ def build_vanilla_operation_spec(
     *,
     cluster: FlinkCluster,
     yt_client: Optional[YtClient] = None,
-    use_squashfs_sandbox_unpack: bool = False,
+    unpack_squashfs_layers: Sequence[str] = (),
 ) -> VanillaSpecBuilder:
-    """Build a Vanilla operation spec to launch a Flink job (SquashFS runtime only).
+    """Build a Vanilla operation spec to launch a Flink job.
 
     ``cluster`` comes from :func:`resolve_flink_cluster`. A :class:`~ytsaurus_flyt.minicluster.MiniCluster` yields a
     single task whose script gets the generated ``config.yaml`` as its context configuration. An
     :class:`~ytsaurus_flyt.application.ApplicationCluster` yields a gang ``jobmanager`` task and a ``taskmanager``
     task; ``yt_client`` is then required: its proxy (or ``config.job_yt_proxy``) is what the TaskManagers query to
-    discover the JobManager.
+    discover the JobManager. ``unpack_squashfs_layers`` are the layers among ``file_paths`` that the jobs unpack
+    in the sandbox, bottom layer first.
     """
     service_name = config.service_name or _extract_service_name(job_command)
     is_application = isinstance(cluster, ApplicationCluster)
 
-    environment: Dict[str, str] = {
-        **DEFAULT_ENVIRONMENT,
-        "JAVA_HOME": config.java_home,
-    }
+    environment: Dict[str, str] = {**DEFAULT_ENVIRONMENT}
     if is_application:
         if yt_client is None:
             raise ValueError("yt_client is required for cluster_mode: application")
@@ -259,7 +260,7 @@ def build_vanilla_operation_spec(
                 job_command,
                 config,
                 service_name,
-                use_squashfs_sandbox_unpack=use_squashfs_sandbox_unpack,
+                unpack_squashfs_layers=unpack_squashfs_layers,
                 role=JOBMANAGER_TASK,
                 flink_config=flink_config,
             ),
@@ -277,7 +278,7 @@ def build_vanilla_operation_spec(
                 job_command,
                 config,
                 service_name,
-                use_squashfs_sandbox_unpack=use_squashfs_sandbox_unpack,
+                unpack_squashfs_layers=unpack_squashfs_layers,
                 role=TASKMANAGER_TASK,
                 flink_config=flink_config,
             ),
@@ -296,7 +297,7 @@ def build_vanilla_operation_spec(
                 job_command,
                 config,
                 service_name,
-                use_squashfs_sandbox_unpack=use_squashfs_sandbox_unpack,
+                unpack_squashfs_layers=unpack_squashfs_layers,
                 flink_config=flink_config,
             ),
             job_count=1,

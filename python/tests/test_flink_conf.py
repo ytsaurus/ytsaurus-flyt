@@ -17,17 +17,17 @@ from ytsaurus_flyt.minicluster import minicluster
 
 
 def _config(**overrides) -> FlytConfig:
-    base = dict(service_name="svc", java_home="/jdk", python_bin="/py", cluster_mode="application")
+    base = dict(service_name="svc", cluster_mode="application")
     base.update(overrides)
     return FlytConfig(**base)
 
 
 def _props(user=None, **overrides) -> dict:
-    return application_cluster(_config(**overrides), user).flink_config
+    return application_cluster(user).flink_config
 
 
 def _mini_props(user=None, **overrides) -> dict:
-    return minicluster(_config(cluster_mode="minicluster", **overrides), user).flink_config
+    return minicluster(user).flink_config
 
 
 def test_application_flink_config_sets_ports_memory_slots_and_jvm_flags():
@@ -45,7 +45,7 @@ def test_application_flink_config_sets_ports_memory_slots_and_jvm_flags():
     assert "taskmanager.memory.jvm-overhead.max" not in props  # Flink's 1g
     assert props["taskmanager.memory.task.off-heap.size"] == "512m"  # 1/8 of the TaskManager JVM
     assert props["taskmanager.memory.managed.fraction"] == "0.1"  # the Python UDF workers' budget
-    assert props["python.executable"] == props["python.client.executable"] == "/py"
+    assert "python.executable" not in props and "python.client.executable" not in props  # the job adds them
     # default-opts: env.java.opts.* of the user come after them and win
     assert props["env.java.default-opts.all"] == (
         "-Djava.net.preferIPv6Addresses=true -Dfile.encoding=UTF-8 -Dio.netty.tryReflectionSetAccessible=true"
@@ -85,8 +85,6 @@ def test_both_modes_share_ports_restarts_and_python():
         "heartbeat.rpc-failure-threshold",
         "web.submit.enable",
         "web.cancel.enable",
-        "python.executable",
-        "python.client.executable",
     )
     app, mini = _props(), _mini_props()
     assert {k: app[k] for k in shared} == {k: mini[k] for k in shared}

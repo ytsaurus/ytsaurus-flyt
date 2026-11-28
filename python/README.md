@@ -11,14 +11,14 @@ pip install ytsaurus-flyt
 
 ## Supported Flink Versions
 
-flyt is tested with Apache Flink `1.20.X` and needs `1.19` or later. The version is the `apache-flink` package in `runtime_python_packages`, or the Flink inside a pre-built layer.
+flyt is tested with Apache Flink `1.20.X` and needs `1.19` or later. The version is `flink_version` of the profile, or the Flink inside a pre-built layer.
 
 ## Quick start
 
 ```bash
 export YT_TOKEN=...
 flyt profile add kind-dev --proxy http://localhost:50005
-flyt install
+flyt build-layer base
 flyt run examples/simple_wordcount/pipeline.py
 ```
 
@@ -42,13 +42,11 @@ For proxy/pool, precedence: CLI flags > env vars (`FLYT_PROXY` / `YT_PROXY` / `F
 ```yaml
 proxy: http://localhost:50005
 pool: default
-cypress_base_path: //home/flyt/clusters/my-dev
 service_name: "my_service"
-squashfs_layer_delivery: layer_paths
-runtime_python_packages: ["apache-flink==1.20.1"]
-runtime_python_version: "3.8"
-java_home: "/usr/lib/jvm/java-11-openjdk-amd64"
-python_bin: "/usr/bin/python3"
+flink_version: "1.20.1"
+runtime_python_version: "3.10"
+squashfs_layer_dirs:
+  base: //home/flyt/layers/base
 # application mode: a JobManager plus TaskManager YT jobs (default: minicluster, one YT job)
 cluster_mode: application
 flink_config_override:
@@ -57,9 +55,9 @@ flink_config_override:
   taskmanager.memory.process.size: 2g       # container of each TaskManager
 ```
 
-`runtime_python_version` must match the Python ABI of `python_bin` on exec nodes.
+## Layers
 
-Default `squashfs_layer_delivery` is `layer_paths`. For Kind local dev, use `sandbox_unpack` (see [examples/kind/README.md](examples/kind/README.md)).
+The jobs get their runtime from a SquashFS layer on Cypress: `flyt build-layer base` builds the base layer with CPython, a JRE and PyFlink, and `flyt run` only references it. A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of the base layer. File names, how the layers reach the jobs and pre-built layers are described in [docs/layers.md](docs/layers.md).
 
 ## Cluster modes
 
@@ -78,10 +76,9 @@ Conceptually, application mode is a standalone Flink cluster on Kubernetes in ap
 
 | Command | Description |
 |---------|-------------|
-| `flyt run <script>` | Build wheel, upload runtime, submit [Vanilla](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/vanilla) job |
-| `flyt install` | Upload SquashFS runtime for the active profile |
-| `flyt validate` | Check profile, tools (`mksquashfs`, `unzip`), optional connectivity |
-| `flyt build-layer` | Build local `.squashfs`; `--upload` to push to Cypress |
+| `flyt run <script>` | Build wheel, submit [Vanilla](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/vanilla) job |
+| `flyt build-layer base` | Build the base SquashFS layer of the active profile and upload it ([docs/layers.md](docs/layers.md)); `--force` rebuilds an existing one |
+| `flyt validate` | Check profile, layers, tools (`unzip`), optional connectivity |
 | `flyt jobshell` | Interactive shell into a running job (needs `tornado`) |
 | `flyt ui` | Print the Flink Web UI URL of a running flyt operation (`--wait`, `--open`) |
 
@@ -92,24 +89,15 @@ Run `flyt <cmd> --help` for all flags.
 Without `--wheel` / `--source-dir`, `flyt run` finds `pyproject.toml` next to the script, builds a wheel in a temp dir, and rewrites the script path to match the wheel layout.
 With `--wheel` only, pass the script path as it appears inside the unpacked wheel (e.g. `pipeline.py`).
 
-`--force-rebuild` ignores a cached SquashFS on Cypress and rebuilds the layer.
-
 `--mode application --taskmanagers N` runs the pipeline as an application cluster of N TaskManagers ([docs/application-mode.md](docs/application-mode.md)).
 
 `--flink-conf FILE` and `-D KEY=VALUE` pass Flink options for this run, in both modes; with the profile's `base_flink_conf_path` and `flink_config_override` they make up the job's `config.yaml` ([docs/flink-configuration.md](docs/flink-configuration.md)).
 
-`-d` / `--detach` submits the operation, waits until it materializes, prints the tracking link and exits. Use `flyt ui --wait` afterwards to find the Flink Web UI. Add `--cache-wheel` to reuse the uploaded wheel across runs (needs `wheel_cache_prefix` or `cypress_base_path`).
+`-d` / `--detach` submits the operation, waits until it materializes, prints the tracking link and exits. Use `flyt ui --wait` afterwards to find the Flink Web UI. Add `--cache-wheel` to reuse the uploaded wheel across runs (needs `wheel_cache_prefix` in the profile).
 
 ## JARs
 
-JAR filenames follow `<basename>-<version>.jar`. Place them under `jar_scan_folder`; resolution picks the latest semver per basename.
-
-| Profile field | Where the JAR ends up |
-|---|---|
-| `embed_squashfs_layer_jar_basenames` | Baked into the SquashFS layer |
-| `runtime_jar_basenames` | Staged as [`file_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options) into `flink/lib` at runtime |
-
-Do not put the same basename in both lists.
+JAR filenames follow `<basename>-<version>.jar`. Place them under `jar_scan_folder` and list the basenames in `runtime_jar_basenames`; resolution picks the latest semver per basename, and the JARs are staged as [`file_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options) into `flink/lib` at runtime.
 
 ## Credentials
 

@@ -11,7 +11,7 @@ _TM_CPU, _JM_CPU, _REPLICAS = "flyt.taskmanager.cpu.cores", "flyt.jobmanager.cpu
 
 
 def _app_config(**overrides) -> FlytConfig:
-    base = dict(service_name="svc", java_home="/jdk", python_bin="/py", cluster_mode="application")
+    base = dict(service_name="svc", cluster_mode="application")
     base.update(overrides)
     return FlytConfig(**base)
 
@@ -55,7 +55,7 @@ def test_taskmanager_cpu_defaults_to_the_slots():
 
 
 def test_application_cluster_bundles_resources_and_config():
-    cluster = application_cluster(_app_config(), {_REPLICAS: "2", "taskmanager.memory.process.size": "8g"})
+    cluster = application_cluster({_REPLICAS: "2", "taskmanager.memory.process.size": "8g"})
     assert cluster.resources.slots == 2
     assert cluster.flink_config["taskmanager.numberOfTaskSlots"] == "2"
     assert cluster.flink_config["parallelism.default"] == "4"

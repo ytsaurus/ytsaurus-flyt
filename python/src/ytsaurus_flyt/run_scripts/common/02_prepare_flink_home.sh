@@ -1,3 +1,17 @@
+# flyt's base layer bundles CPython (python-dist/) and a JRE (java/): unpacked into the sandbox, or mounted
+# at /. A pre-built base keeps its own Python and Java (PYTHON_BIN, JAVA_HOME of extra_environment).
+# JAVA_HOME of extra_environment also wins over the bundled JRE: Flink's JARs do not depend on it.
+for _root in "$ROOT_DIR" ""; do
+    if [ -x "$_root/python-dist/bin/python3" ]; then
+        export PYTHON_BIN="$_root/python-dist/bin/python3"
+        export PYFLINK_CLIENT_EXECUTABLE="$PYTHON_BIN"
+        export JAVA_HOME="${{JAVA_HOME:-$_root/java}}"
+        export PATH="$JAVA_HOME/bin:$_root/python-dist/bin:$PATH"
+        break
+    fi
+done
+unset _root
+
 # SquashFS layout: python-runtime/ may appear either at the filesystem
 # root (Porto layer_paths mount at /) or inside the sandbox directory
 # (sandbox_unpack extracts into $ROOT_DIR).  Check both locations.

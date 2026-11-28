@@ -1,7 +1,6 @@
 """Main launcher for PyFlink jobs on YTsaurus Vanilla operations."""
 
 import logging
-import os
 import time
 from contextlib import ExitStack
 from typing import Any, Dict, Optional
@@ -9,15 +8,12 @@ from typing import Any, Dict, Optional
 from yt.wrapper import YtClient
 from yt.wrapper.run_operation_commands import run_operation
 
-from ytsaurus_flyt.config import FlytConfig, require_squashfs_runtime_config
+from ytsaurus_flyt.config import FlytConfig, require_layer_config
 from ytsaurus_flyt.credentials import get_secure_credentials
 from ytsaurus_flyt.flink_conf import FLINK_REST_PORT
-from ytsaurus_flyt.flink_lib_jars import (
-    partition_flink_lib_jars_for_delivery,
-    resolve_flink_lib_jars,
-)
+from ytsaurus_flyt.flink_lib_jars import resolve_flink_lib_jars
 from ytsaurus_flyt.jobshell_resolve import operation_title_for_profile
-from ytsaurus_flyt.layer_builder import ensure_runtime_layer, ensure_unsquashfs_tool_remote
+from ytsaurus_flyt.layer_builder import squashfs_layer_paths, unsquashfs_tool_path
 from ytsaurus_flyt.models import OperationParams
 from ytsaurus_flyt.spec import FlinkCluster, build_vanilla_operation_spec, max_failed_job_count, resolve_flink_cluster
 from ytsaurus_flyt.wheel_utils import dedupe_file_paths_by_basename, upload_service_wheel
@@ -58,7 +54,6 @@ def launch_vanilla_job(
     source_dir: Optional[str] = None,
     cache_wheel: bool = False,
     sync: bool = True,
-    force_rebuild_layer: bool = False,
     profile_name: Optional[str] = None,
 ) -> Any:
     """Submit a PyFlink job as a Vanilla operation (``execute.wait()`` semantics).
@@ -66,7 +61,7 @@ def launch_vanilla_job(
     With ``config.cluster_mode == ClusterMode.APPLICATION`` the operation runs a JobManager task and a
     TaskManager task. Every TaskManager, or the MiniCluster job, is sized by ``taskmanager.memory.process.size``
     and ``flyt.taskmanager.cpu.cores`` of the Flink configuration. An invalid Flink configuration raises :class:`~ytsaurus_flyt.flink_conf.FlinkConfigError` before anything
-    is built or uploaded.
+    is built or uploaded. The profile's SquashFS layers must already be on the cluster (``flyt build-layer``).
     """
     proxy_url = proxy_url_from_client(yt_client)
     logger.info(
@@ -76,7 +71,7 @@ def launch_vanilla_job(
         "application" if config.is_application_cluster else "minicluster",
     )
 
-    require_squashfs_runtime_config(config)
+    require_layer_config(config)
     cluster = resolve_flink_cluster(config, yt_client)  # fails before anything is built or uploaded
 
     logger.info("Fetching credentials...")
@@ -112,35 +107,17 @@ def launch_vanilla_job(
         flink_jars = resolve_flink_lib_jars(yt_client, config)
         all_flink_lib_jar_yt_paths = flink_jars.yt_paths
 
+        squashfs_layers = squashfs_layer_paths(yt_client, config)
         if config.pre_built_layer_paths:
             logger.info("Using pre-built layer paths: %s", config.pre_built_layer_paths)
             operation_params.layer_paths = list(config.pre_built_layer_paths)
-            operation_params.file_paths.extend(all_flink_lib_jar_yt_paths)
         else:
-            rv = (config.runtime_python_version or "").strip()
-            logger.info("SquashFS layer targets Python %s", rv)
-            jar_yt_for_squashfs, jar_yt_for_files = partition_flink_lib_jars_for_delivery(
-                config,
-                all_flink_lib_jar_yt_paths,
-                extra_runtime_basenames=flink_jars.extra_runtime_basenames,
-            )
-            if jar_yt_for_files:
-                logger.info(
-                    "Flink lib JARs attached as file_paths (not in SquashFS): %s",
-                    sorted(os.path.basename(p.rstrip("/")) for p in jar_yt_for_files),
-                )
-            squashfs_remote = ensure_runtime_layer(
-                yt_client,
-                config,
-                jar_yt_for_squashfs,
-                force_rebuild=force_rebuild_layer,
-            )
-            if config.squashfs_layer_delivery == "sandbox_unpack":
-                operation_params.file_paths.append(squashfs_remote)
-                operation_params.file_paths.append(ensure_unsquashfs_tool_remote(yt_client, config))
-            else:
-                operation_params.layer_paths = [squashfs_remote]
-            operation_params.file_paths.extend(jar_yt_for_files)
+            logger.info("SquashFS layers: %s", squashfs_layers)
+            operation_params.file_paths.extend(squashfs_layers)
+            unsquashfs_tool = unsquashfs_tool_path(config)
+            if yt_client.exists(unsquashfs_tool):
+                operation_params.file_paths.append(unsquashfs_tool)
+        operation_params.file_paths.extend(all_flink_lib_jar_yt_paths)
 
         operation_params.file_paths.append(wheel_remote_path)
         operation_params.file_paths = dedupe_file_paths_by_basename(operation_params.file_paths)
@@ -152,7 +129,7 @@ def launch_vanilla_job(
             operation_params=operation_params,
             secure_vault=secure_vault,
             yt_client=yt_client,
-            use_squashfs_sandbox_unpack=config.squashfs_layer_delivery == "sandbox_unpack",
+            unpack_squashfs_layers=[] if config.pre_built_layer_paths else squashfs_layers,
             cluster=cluster,
         )
 

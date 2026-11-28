@@ -43,7 +43,7 @@ Both modes, overridable:
 | `taskmanager.jvm-exit-on-oom` | `true` | an out-of-memory JVM dies and is restarted by YT instead of hanging in GC |
 | `heartbeat.timeout`, `heartbeat.interval`, `heartbeat.rpc-failure-threshold` | `120000`, `5000`, `9` | Flink's 50 s timeout loses TaskManagers on shared exec nodes to GC pauses and network hiccups |
 | `web.submit.enable`, `web.cancel.enable` | `false` | the REST API has no authentication and is reachable from the YT cluster network: it accepts no jar upload, and the web UI has no Cancel button (the REST API still cancels a job); stop a run by aborting the YT operation |
-| `python.executable`, `python.client.executable` | `python_bin` | the layer's interpreter |
+| `python.executable`, `python.client.executable` | the interpreter of the job | the CPython of the base layer, or the system Python of a pre-built base; the job adds them to `config.yaml` |
 
 ## Sizing
 
