@@ -38,7 +38,7 @@ flyt profile add kind-dev --proxy http://localhost:50005
 ```
 
 ```bash
-flyt build-layer base
+flyt build-layer base flyt
 flyt run "examples/simple_wordcount/pipeline.py"
 ```
 

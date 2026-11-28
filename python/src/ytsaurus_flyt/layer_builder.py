@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shlex
 import shutil
 import subprocess
 import tempfile
+from importlib.metadata import PackageNotFoundError, distribution
 from typing import TYPE_CHECKING, List
 
+import ytsaurus_flyt
 from ytsaurus_flyt.config import FlytConfig, require_layer_config
 from ytsaurus_flyt.container_runtime import (
     LAYER_PLATFORM,
@@ -53,6 +56,22 @@ def base_layer_path(config: FlytConfig) -> str:
     require_layer_config(config)
     name = f"base-v{BASE_LAYER_VERSION}-flink-{config.flink_version.strip()}-py{config.runtime_python_version.strip()}"
     return f"{config.squashfs_layer_dirs['base']}/{name}.squashfs"
+
+
+def flyt_is_under_development() -> bool:
+    """A flyt whose code may differ from what its version names: a dev or unknown version, or an editable install."""
+    if ".dev" in ytsaurus_flyt.__version__ or ytsaurus_flyt.__version__.startswith("0.0.0"):
+        return True
+    try:
+        direct_url = distribution("ytsaurus-flyt").read_text("direct_url.json")
+    except PackageNotFoundError:
+        return False
+    return bool(direct_url) and bool(json.loads(direct_url).get("dir_info", {}).get("editable"))
+
+
+def flyt_layer_path(config: FlytConfig) -> str:
+    """Cypress path of the layer with this flyt's package: its directory plus the flyt version."""
+    return f"{config.squashfs_layer_dirs['flyt']}/flyt-{ytsaurus_flyt.__version__}.squashfs"
 
 
 def _run_mksquashfs(
@@ -266,6 +285,20 @@ def build_base_squashfs(config: FlytConfig, output_squashfs: str) -> None:
         _run_mksquashfs(root, output_squashfs, config.squashfs_compression)
 
 
+def build_flyt_squashfs(config: FlytConfig, output_squashfs: str) -> None:
+    """Build the flyt layer: this flyt's package in ``python-runtime/``, next to the base layer's packages."""
+    package_dir = os.path.dirname(os.path.abspath(ytsaurus_flyt.__file__))
+    with tempfile.TemporaryDirectory(prefix="flyt_rootfs_") as tmp:
+        root = os.path.join(tmp, "rootfs")
+        shutil.copytree(
+            package_dir,
+            os.path.join(root, "python-runtime", "ytsaurus_flyt"),
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        os.makedirs(os.path.dirname(output_squashfs) or ".", exist_ok=True)
+        _run_mksquashfs(root, output_squashfs, config.squashfs_compression)
+
+
 def _ensure_cypress_parent(yt_client: YtClient, cypress_path: str) -> None:
     parent = os.path.dirname(cypress_path.rstrip("/"))
     if parent and not yt_client.exists(parent):
@@ -372,11 +405,34 @@ def ensure_base_layer(yt_client: YtClient, config: FlytConfig, *, force_rebuild:
     return remote_path
 
 
+def ensure_flyt_layer(yt_client: YtClient, config: FlytConfig, *, force_rebuild: bool = False) -> str:
+    """Return the Cypress path of the flyt layer (build and upload if missing)."""
+    remote_path = flyt_layer_path(config)
+
+    if yt_client.exists(remote_path):
+        if not force_rebuild:
+            logger.info("Using existing SquashFS layer at %s", remote_path)
+            return remote_path
+
+    with tempfile.TemporaryDirectory(prefix="flyt_squashfs_") as tmp:
+        out_local = os.path.join(tmp, "flyt.squashfs")
+        build_flyt_squashfs(config, out_local)
+        upload_squashfs_layer(yt_client, out_local, remote_path)
+
+    logger.info("Uploaded SquashFS layer to %s", remote_path)
+    return remote_path
+
+
 def squashfs_layer_paths(yt_client: YtClient, config: FlytConfig) -> List[str]:
-    """Cypress paths of the profile's SquashFS layers, bottom layer first; they must be on the cluster."""
+    """Cypress paths of the profile's SquashFS layers, bottom layer first; they must be on the cluster. A flyt
+    under development uploads its layer here, so that a run takes the code of the working copy."""
     layers: List[str] = []
     if not config.pre_built_layer_paths:
         layers.append(base_layer_path(config))
+    if config.squashfs_layer_dirs.get("flyt"):
+        if flyt_is_under_development():
+            ensure_flyt_layer(yt_client, config, force_rebuild=True)
+        layers.append(flyt_layer_path(config))
     for path in layers:
         if not yt_client.exists(path):
             raise LayerNotFoundError(f"SquashFS layer {path} is not on the cluster. Build it with `flyt build-layer`.")

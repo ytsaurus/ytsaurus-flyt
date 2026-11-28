@@ -20,7 +20,13 @@ from ytsaurus_flyt.config import SQUASHFS_LAYER_NAMES, ClusterMode, FlytConfig
 from ytsaurus_flyt.flink_conf import FLYT_TM_REPLICAS_KEY, FlinkConfigError
 from ytsaurus_flyt.jobshell_resolve import flyt_profile_marker, resolve_default_jobshell_argv
 from ytsaurus_flyt.launcher import launch_vanilla_job
-from ytsaurus_flyt.layer_builder import LayerNotFoundError, ensure_base_layer, ensure_unsquashfs_tool_remote
+from ytsaurus_flyt.layer_builder import (
+    LayerNotFoundError,
+    ensure_base_layer,
+    ensure_flyt_layer,
+    ensure_unsquashfs_tool_remote,
+    flyt_is_under_development,
+)
 from ytsaurus_flyt.profiles import (
     list_profile_names,
     load_profile_dict,
@@ -106,7 +112,7 @@ def _default_profile_body(proxy: str, pool: str) -> Dict[str, Any]:
         "pool": pool,
         "flink_version": "1.20.1",
         "runtime_python_version": "3.10",
-        "squashfs_layer_dirs": {"base": "//home/flyt/layers/base"},
+        "squashfs_layer_dirs": {"base": "//home/flyt/layers/base", "flyt": "//home/flyt/layers/flyt"},
         "jar_scan_folder": "",
     }
 
@@ -242,6 +248,9 @@ def build_layer(ctx: click.Context, names: Tuple[str, ...], force: bool) -> None
 
     base: CPython, a JRE and PyFlink (flink_version, runtime_python_version), plus the unsquashfs helper
     that unpacks layers in the sandbox.
+
+    flyt: the package of this flyt, named by its version. A flyt under development (a dev version or an
+    editable install) rebuilds it here and on every run.
     """
     _setup_logging()
     _echo_profile_line(ctx)
@@ -252,6 +261,11 @@ def build_layer(ctx: click.Context, names: Tuple[str, ...], force: bool) -> None
         if "base" in names:
             click.echo(f"base layer: {ensure_base_layer(yt_client, cfg, force_rebuild=force)}")
             click.echo(f"unsquashfs helper: {ensure_unsquashfs_tool_remote(yt_client, cfg)}")
+        if "flyt" in names:
+            if not cfg.squashfs_layer_dirs.get("flyt"):
+                raise click.ClickException("squashfs_layer_dirs.flyt is not set in the profile.")
+            rebuild = force or flyt_is_under_development()
+            click.echo(f"flyt layer: {ensure_flyt_layer(yt_client, cfg, force_rebuild=rebuild)}")
     except ValueError as e:
         raise click.ClickException(str(e)) from e
 

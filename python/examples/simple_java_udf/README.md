@@ -11,6 +11,6 @@ From the repo `python/` directory:
 export YT_TOKEN=...
 flyt profile import examples/simple_java_udf/profile.yaml --as simple_java_udf # [--proxy URL] [--pool POOL]
 flyt profile select simple_java_udf
-flyt build-layer base
+flyt build-layer base flyt
 flyt run "examples/simple_java_udf/pipeline.py"
 ```

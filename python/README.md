@@ -18,7 +18,7 @@ flyt is tested with Apache Flink `1.20.X` and needs `1.19` or later. The version
 ```bash
 export YT_TOKEN=...
 flyt profile add kind-dev --proxy http://localhost:50005
-flyt build-layer base
+flyt build-layer base flyt
 flyt run examples/simple_wordcount/pipeline.py
 ```
 
@@ -47,6 +47,7 @@ flink_version: "1.20.1"
 runtime_python_version: "3.10"
 squashfs_layer_dirs:
   base: //home/flyt/layers/base
+  flyt: //home/flyt/layers/flyt
 # application mode: a JobManager plus TaskManager YT jobs (default: minicluster, one YT job)
 cluster_mode: application
 flink_config_override:
@@ -57,7 +58,7 @@ flink_config_override:
 
 ## Layers
 
-The jobs get their runtime from a SquashFS layer on Cypress: `flyt build-layer base` builds the base layer with CPython, a JRE and PyFlink, and `flyt run` only references it. A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of the base layer. File names, how the layers reach the jobs and pre-built layers are described in [docs/layers.md](docs/layers.md).
+The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build-layer <names>`: `base` (CPython, a JRE and PyFlink) and `flyt` (the code flyt runs inside the jobs). `flyt run` only references them. A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of the base layer. File names, how the layers reach the jobs and pre-built layers are described in [docs/layers.md](docs/layers.md).
 
 ## Cluster modes
 
@@ -77,7 +78,7 @@ Conceptually, application mode is a standalone Flink cluster on Kubernetes in ap
 | Command | Description |
 |---------|-------------|
 | `flyt run <script>` | Build wheel, submit [Vanilla](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/vanilla) job |
-| `flyt build-layer base` | Build the base SquashFS layer of the active profile and upload it ([docs/layers.md](docs/layers.md)); `--force` rebuilds an existing one |
+| `flyt build-layer <names>` | Build SquashFS layers of the active profile (`base`, `flyt`) and upload them ([docs/layers.md](docs/layers.md)); `--force` rebuilds existing ones |
 | `flyt validate` | Check profile, layers, tools (`unzip`), optional connectivity |
 | `flyt jobshell` | Interactive shell into a running job (needs `tornado`) |
 | `flyt ui` | Print the Flink Web UI URL of a running flyt operation (`--wait`, `--open`) |

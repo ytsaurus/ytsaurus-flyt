@@ -28,7 +28,9 @@ def test_launch_rejects_a_profile_without_a_base_layer(mock_yt_client):
 
 
 def test_launch_rejects_a_base_layer_without_runtime_python_version(mock_yt_client):
-    cfg = FlytConfig(squashfs_layer_dirs={"base": "//l"}, flink_version="1.20.1", runtime_python_version="")
+    cfg = FlytConfig(
+        squashfs_layer_dirs={"base": "//l", "flyt": "//f"}, flink_version="1.20.1", runtime_python_version=""
+    )
     with pytest.raises(ValueError, match="runtime_python_version"):
         launch_vanilla_job(
             cfg,
@@ -74,6 +76,35 @@ def test_launch_passes_the_cluster_and_the_client_to_the_spec(monkeypatch):
         "//home/layers/flyt_unsquashfs",
     ]
     assert captured["operation_params"].layer_paths == []
+
+
+def test_pre_built_base_mounts_the_squashfs_layers_over_it(monkeypatch):
+    from ytsaurus_flyt import launcher as launcher_module
+
+    captured = {}
+
+    def fake_build(**kwargs):
+        captured.update(kwargs)
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(launcher_module, "proxy_url_from_client", lambda _c: "http://proxy")
+    monkeypatch.setattr(launcher_module, "get_secure_credentials", lambda *a, **k: {})
+    monkeypatch.setattr(launcher_module, "upload_service_wheel", lambda *a, **k: contextlib.nullcontext("//tmp/w.whl"))
+    monkeypatch.setattr(launcher_module, "resolve_flink_lib_jars", lambda *a, **k: MagicMock(yt_paths=[]))
+    monkeypatch.setattr(launcher_module, "squashfs_layer_paths", lambda *a, **k: ["//deps.squashfs", "//flyt.squashfs"])
+    monkeypatch.setattr(launcher_module, "build_vanilla_operation_spec", fake_build)
+    cfg = FlytConfig(service_name="svc", pre_built_layer_paths=["//porto/pyflink", "//porto/os"])
+    with pytest.raises(RuntimeError, match="stop here"):
+        launch_vanilla_job(cfg, MagicMock(), "pipeline.py", "pool", wheel_path="w.whl")
+    # YT mounts everything: the top layer first, nothing is unpacked
+    assert captured["operation_params"].layer_paths == [
+        "//flyt.squashfs",
+        "//deps.squashfs",
+        "//porto/pyflink",
+        "//porto/os",
+    ]
+    assert captured["unpack_squashfs_layers"] == []
+    assert captured["operation_params"].file_paths == ["//tmp/w.whl"]
 
 
 def test_launch_reports_an_invalid_flink_configuration_before_building(monkeypatch):
