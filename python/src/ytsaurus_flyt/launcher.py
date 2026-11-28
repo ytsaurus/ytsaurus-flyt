@@ -110,7 +110,8 @@ def launch_vanilla_job(
 
         if config.pre_built_layer_paths:
             logger.info("Using pre-built layer paths: %s", config.pre_built_layer_paths)
-            operation_params.layer_paths = list(config.pre_built_layer_paths)
+            # layer_paths go from the top layer down
+            operation_params.layer_paths = [*reversed(squashfs_layers), *config.pre_built_layer_paths]
         else:
             logger.info("SquashFS layers: %s", squashfs_layers)
             operation_params.file_paths.extend(squashfs_layers)

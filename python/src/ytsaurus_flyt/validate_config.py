@@ -11,12 +11,13 @@ from ytsaurus_flyt.application import ApplicationCluster
 from ytsaurus_flyt.config import (
     LAYER_CONFIG_BASE_DIR_MSG,
     LAYER_CONFIG_FLINK_VERSION_MSG,
+    LAYER_CONFIG_FLYT_DIR_MSG,
     LAYER_CONFIG_RUNTIME_VERSION_MSG,
     FlytConfig,
 )
 from ytsaurus_flyt.container_runtime import get_container_runtime_command
 from ytsaurus_flyt.flink_conf import flink_config_warnings, user_flink_config
-from ytsaurus_flyt.layer_builder import base_layer_path
+from ytsaurus_flyt.layer_builder import base_layer_path, flyt_is_under_development, flyt_layer_path
 from ytsaurus_flyt.models import MIB
 from ytsaurus_flyt.spec import flink_cluster
 
@@ -95,10 +96,12 @@ def validate_flyt_config(
         rows.append(("base layer", True, f"pre-built, mounted by YT: {config.pre_built_layer_paths}"))
     else:
         base_dir = config.squashfs_layer_dirs.get("base", "")
+        flyt_dir = config.squashfs_layer_dirs.get("flyt", "")
         flink_version = (config.flink_version or "").strip()
         rv = (config.runtime_python_version or "").strip()
         base_rows = [
             ("squashfs_layer_dirs.base", bool(base_dir), base_dir or LAYER_CONFIG_BASE_DIR_MSG),
+            ("squashfs_layer_dirs.flyt", bool(flyt_dir), flyt_dir or LAYER_CONFIG_FLYT_DIR_MSG),
             ("flink_version", bool(flink_version), flink_version or LAYER_CONFIG_FLINK_VERSION_MSG),
             ("runtime_python_version", bool(rv), rv or LAYER_CONFIG_RUNTIME_VERSION_MSG),
         ]
@@ -119,6 +122,15 @@ def validate_flyt_config(
                 rows.append(
                     ("base layer", on_cluster, path if on_cluster else f"{path} is missing: flyt build-layer base")
                 )
+            if config.squashfs_layer_dirs.get("flyt"):
+                path = flyt_layer_path(config)
+                if flyt_is_under_development():
+                    rows.append(("flyt layer", True, f"{path}, uploaded on every run (flyt under development)"))
+                else:
+                    on_cluster = bool(yt_client.exists(path))
+                    rows.append(
+                        ("flyt layer", on_cluster, path if on_cluster else f"{path} is missing: flyt build-layer flyt")
+                    )
         except Exception as e:
             rows.append(("YT connectivity", False, str(e)))
 
