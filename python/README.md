@@ -119,6 +119,10 @@ With `--wheel` only, pass the script path as it appears inside the unpacked whee
 
 `-d` / `--detach` submits the operation, waits until it materializes, prints the tracking link and exits. Use `flyt ui --wait` afterwards to find the Flink Web UI. Add `--cache-wheel` to reuse the uploaded wheel across runs (needs `wheel_cache_prefix` in the profile).
 
+### Flink SQL scripts
+
+`flyt run script.sql` runs a Flink SQL script: flyt's SQL runner becomes the job and there is no service wheel. How the statements are handled, the runner's options and its progress events are in [docs/sql.md](docs/sql.md); an example is in [examples/simple_sql](examples/simple_sql).
+
 ## JARs
 
 JAR filenames follow `<basename>-<version>.jar`. Place them under `jar_scan_folder` and list the basenames in `runtime_jar_basenames`; resolution picks the latest semver per basename, and the JARs are staged as [`file_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options) into `flink/lib` at runtime.

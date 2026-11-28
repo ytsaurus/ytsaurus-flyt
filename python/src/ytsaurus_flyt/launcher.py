@@ -97,21 +97,23 @@ def launch_vanilla_job(
         else:
             logger.info("Building and uploading service wheel (may take 1-2 min)...")
     else:
-        raise ValueError("Either wheel_path or source_dir must be provided to launch_vanilla_job")
+        logger.info("No service wheel: the job runs from the layers and the operation's files")
 
     with ExitStack() as stack:
         if config.squashfs_layer_dirs.get("flyt") and flyt_is_under_development():
             # the code of the working copy, in a layer of this run alone
             config = stack.enter_context(working_copy_flyt_layer(yt_client, config))
             squashfs_layers[-1] = flyt_layer_path(config)
-        wheel_remote_path = stack.enter_context(
-            upload_service_wheel(
-                yt_client=yt_client,
-                wheel_path=wheel_path,
-                source_dir=source_dir,
-                cache_prefix=cache_prefix,
+        wheel_remote_path = None
+        if wheel_path or source_dir:
+            wheel_remote_path = stack.enter_context(
+                upload_service_wheel(
+                    yt_client=yt_client,
+                    wheel_path=wheel_path,
+                    source_dir=source_dir,
+                    cache_prefix=cache_prefix,
+                )
             )
-        )
         operation_params = _make_operation_params(config, pool, cluster)
 
         logger.info("Resolving Flink lib JARs...")
@@ -130,7 +132,8 @@ def launch_vanilla_job(
                 operation_params.file_paths.append(unsquashfs_tool)
         operation_params.file_paths.extend(all_flink_lib_jar_yt_paths)
 
-        operation_params.file_paths.append(wheel_remote_path)
+        if wheel_remote_path:
+            operation_params.file_paths.append(wheel_remote_path)
         operation_params.file_paths = dedupe_file_paths_by_basename(operation_params.file_paths)
 
         spec = build_vanilla_operation_spec(

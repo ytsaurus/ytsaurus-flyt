@@ -168,6 +168,23 @@ def download_runtime_wheels(
 
 
 @contextlib.contextmanager
+def upload_temporary_file(yt_client: YtClient, local_path: str, name: str) -> Iterator[str]:
+    """Upload a local file as ``name`` into a temporary Cypress directory for ``file_paths``; removed on exit."""
+    tmp_dir = f"//tmp/flyt_{uuid.uuid4().hex[:12]}"
+    _yt_mkdir(yt_client, tmp_dir)
+    remote_path = f"{tmp_dir}/{name}"
+    try:
+        _yt_write_file(yt_client, remote_path, local_path)
+        yield remote_path
+    finally:
+        try:
+            yt_client.remove(tmp_dir, recursive=True, force=True)
+            logger.debug("Cleaned up temp dir %s", tmp_dir)
+        except Exception:
+            logger.warning("Failed to clean up temp dir %s", tmp_dir, exc_info=True)
+
+
+@contextlib.contextmanager
 def upload_wheel(
     yt_client: YtClient,
     wheel_path: str,
@@ -187,19 +204,9 @@ def upload_wheel(
         logger.info("Cached wheel at %s", cache_path)
         yield cache_path
     else:
-        tmp_dir = f"//tmp/flyt_wheel_{uuid.uuid4().hex[:12]}"
-        _yt_mkdir(yt_client, tmp_dir)
-        remote_path = f"{tmp_dir}/{SERVICE_WHEEL_NAME}"
-        try:
-            _yt_write_file(yt_client, remote_path, wheel_path)
+        with upload_temporary_file(yt_client, wheel_path, SERVICE_WHEEL_NAME) as remote_path:
             logger.info("Uploaded wheel to %s", remote_path)
             yield remote_path
-        finally:
-            try:
-                yt_client.remove(tmp_dir, recursive=True, force=True)
-                logger.debug("Cleaned up temp dir %s", tmp_dir)
-            except Exception:
-                logger.warning("Failed to clean up temp dir %s", tmp_dir, exc_info=True)
 
 
 @contextlib.contextmanager
