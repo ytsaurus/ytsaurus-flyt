@@ -74,7 +74,7 @@ flink_config_override:
 
 flyt reads the document on every command and lays the profile over it: the profile's non-empty values win, mappings such as `flink_config_override` merge key by key. A profile on such a cluster needs only `proxy` and `pool`. `environment_path` in the profile picks another document; without it a cluster that has none works from the profile alone. `flyt run` logs which fields came from the environment.
 
-The document may also hold `flyt_version`: the version of the `flyt` layer for launchers that have no flyt of their own.
+The document may also hold `flyt_version`: the version of the `flyt` layer for launchers that have no flyt of their own. Such a launcher builds the operation from the document alone, see [docs/launcher-contract.md](docs/launcher-contract.md).
 
 ## Layers
 

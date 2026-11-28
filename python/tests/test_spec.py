@@ -1,50 +1,70 @@
 """Tests for Vanilla spec assembly and run-script selection."""
 
+import shutil
+import subprocess
+
+import pytest
+
 from ytsaurus_flyt.config import FlytConfig
+from ytsaurus_flyt.job import job_flink_config
 from ytsaurus_flyt.models import OperationParams
-from ytsaurus_flyt.spec import MINICLUSTER_TASK, _build_run_script, build_vanilla_operation_spec, resolve_flink_cluster
+from ytsaurus_flyt.run_script import bootstrap_script, build_run_script
+from ytsaurus_flyt.spec import MINICLUSTER_TASK, build_vanilla_operation_spec, resolve_flink_cluster
 
 
-def test_build_run_script_squashfs_unpack_includes_unpack_fragment():
-    cfg = FlytConfig()
-    script = _build_run_script(
-        "pipeline.py",
-        cfg,
-        "svc",
-        unpack_squashfs_layers=["//layers/base.squashfs", "//layers/flyt 1.squashfs"],
-        flink_config={},
-    )
-    assert "common/01_unpack_runtime_squashfs.sh" in script
-    assert "for _sq in base.squashfs 'flyt 1.squashfs'; do" in script
-    assert script.index("common/00_set_essentials.sh") < script.index("common/01_unpack_runtime_squashfs.sh")
-    assert "common/03_prepare_libs.sh" in script
-    assert script.index("common/02_prepare_flink_home.sh") < script.index("common/03_prepare_libs.sh")
+def test_build_run_script_orders_the_fragments_of_a_job():
+    script = build_run_script("pipeline.py", FlytConfig(), "svc")
+    names = [
+        line.split("'")[1].split()[1].rstrip(".") for line in script.splitlines() if line.startswith("echo 'Running ")
+    ]
+    assert names == [
+        "common/00_set_essentials.sh",
+        "common/02_prepare_flink_home.sh",
+        "common/03_prepare_libs.sh",
+        "common/04_prepare_service.sh",
+        "common/05_prepare_job_env.sh",
+        "common/06_install_flink_conf.sh",
+        "minicluster/00_taskmanager_memory.sh",
+        "minicluster/run.sh",
+    ]
 
 
 def test_build_run_script_uses_set_for_job_args():
-    cfg = FlytConfig()
-    script = _build_run_script(
-        "pipeline.py --foo",
-        cfg,
-        "svc",
-        flink_config={},
-    )
-    assert "set --" in script
-    assert "pipeline.py" in script
+    script = build_run_script("pipeline.py --foo", FlytConfig(), "svc")
+    assert "set -- pipeline.py --foo\n" in script
 
 
-def test_build_run_script_squashfs_layer_paths_skips_unpack():
-    cfg = FlytConfig()
-    script = _build_run_script(
-        "pipeline.py",
-        cfg,
-        "svc",
-        flink_config={},
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_bootstrap_unpacks_the_layers_and_starts_the_job_entry_point(tmp_path):
+    (tmp_path / "bin").mkdir()
+    fake_unsquashfs = tmp_path / "bin" / "unsquashfs"
+    fake_unsquashfs.write_text(
+        "#!/bin/bash\n"
+        'echo "$4" >> "$3/unpacked"\n'  # -f -d <dir> <layer>
+        'mkdir -p "$3/python-dist/bin" "$3/python-runtime"\n'
+        'printf \'#!/bin/bash\\necho "$0 $* PYTHONPATH=$PYTHONPATH JAVA_HOME=$JAVA_HOME"\\n\' > "$3/python-dist/bin/python3"\n'
+        'chmod +x "$3/python-dist/bin/python3"\n'
     )
-    assert "common/01_unpack_runtime_squashfs.sh" not in script
-    assert "common/02_prepare_flink_home.sh" in script
-    assert "common/03_prepare_libs.sh" in script
-    assert script.index("common/02_prepare_flink_home.sh") < script.index("common/03_prepare_libs.sh")
+    fake_unsquashfs.chmod(0o755)
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "FLYT_SQUASHFS_LAYERS": "base.squashfs flyt-1.squashfs"}
+    result = subprocess.run(["bash", "-c", bootstrap_script()], cwd=sandbox, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    root = sandbox.resolve()
+    assert (root / "unpacked").read_text().split() == [f"{root}/base.squashfs", f"{root}/flyt-1.squashfs"]
+    # the bundled CPython and JRE of the base layer, with python-runtime/ on its path
+    assert result.stdout.strip() == (
+        f"{root}/python-dist/bin/python3 -m ytsaurus_flyt.job PYTHONPATH={root}/python-runtime: JAVA_HOME={root}/java"
+    )
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_bootstrap_falls_back_to_the_system_python_of_a_pre_built_base(tmp_path):
+    script = bootstrap_script().replace('exec "$PYTHON_BIN" -m ytsaurus_flyt.job', 'echo "$PYTHON_BIN"')
+    env = {"PATH": "/usr/bin:/bin", "FLYT_PYTHON_VERSION": "3.11"}
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.stdout.strip() == "/usr/bin/python3.11", result.stderr
 
 
 def test_build_vanilla_operation_spec_layer_paths_and_tmpfs():
@@ -128,5 +148,5 @@ def test_build_vanilla_operation_spec_java_opts_in_config_yaml():
     # flyt's default cpu=2 pins ActiveProcessorCount to 2.
     assert (
         "env.java.default-opts.all: -XX:ActiveProcessorCount=2 -XX:+ExitOnOutOfMemoryError "
-        "-Djava.net.preferIPv6Addresses=true" in task["command"]
+        "-Djava.net.preferIPv6Addresses=true" in job_flink_config(task["environment"])
     )

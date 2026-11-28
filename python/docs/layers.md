@@ -5,7 +5,7 @@ The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build
 | Layer | File | Holds |
 |---|---|---|
 | `base` | `base-v1-flink-<flink_version>-py<runtime_python_version>.squashfs` | a CPython of `runtime_python_version`, a JRE and PyFlink of `flink_version`: the jobs use neither Python nor Java of the exec nodes |
-| `flyt` | `flyt-<flyt version>.squashfs` | flyt's own package, the code flyt runs inside the jobs, and the packages that code needs (`sqlparse`) |
+| `flyt` | `flyt-<flyt version>.squashfs` | flyt's own package, the code flyt runs inside the jobs, and the packages that code needs (`PyYAML`, `sqlparse`); the job command `flyt-<flyt version>.sh` is uploaded next to it |
 | `user_deps` | `user_deps.layer_path` | the Python packages of `user_deps.runtime_python_packages` |
 
 A released flyt needs its `flyt` layer built once per version. A flyt under development (a `.dev` version or an editable install) uploads the layer again on every `flyt run`, so the jobs always get the code of the working copy.

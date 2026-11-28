@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import shutil
 import subprocess
 import sys
@@ -11,8 +12,12 @@ from pathlib import Path
 import pytest
 from yt.wrapper import YtClient
 
+from ytsaurus_flyt import job as job_module
 from ytsaurus_flyt.config import FlytConfig
+from ytsaurus_flyt.flink_conf import FlinkConfigError
+from ytsaurus_flyt.job import job_flink_config, job_script
 from ytsaurus_flyt.models import OperationParams
+from ytsaurus_flyt.run_script import bootstrap_script
 from ytsaurus_flyt.spec import (
     JOBMANAGER_TASK,
     MINICLUSTER_TASK,
@@ -38,6 +43,16 @@ def _app_config(**overrides) -> FlytConfig:
     base.update(overrides)
     base["flink_config_override"] = {"flyt.taskmanager.replicas": "2", **overrides.get("flink_config_override", {})}
     return FlytConfig(**base)
+
+
+def _script(task) -> str:
+    """The run script the job renders for itself from the task's environment."""
+    return job_script(task["environment"])
+
+
+def _config(task) -> str:
+    """The Flink config.yaml the job writes for itself from the task's environment."""
+    return job_flink_config(task["environment"])
 
 
 def _build(config: FlytConfig, **kwargs):
@@ -87,8 +102,8 @@ def test_application_spec_requires_the_client_and_takes_the_jobs_proxy_from_it()
 
 def test_application_run_scripts_launch_standalone_job_and_taskmanager():
     spec = _build(_app_config())
-    jm_cmd = spec["tasks"][JOBMANAGER_TASK]["command"]
-    tm_cmd = spec["tasks"][TASKMANAGER_TASK]["command"]
+    jm_cmd = _script(spec["tasks"][JOBMANAGER_TASK])
+    tm_cmd = _script(spec["tasks"][TASKMANAGER_TASK])
     for cmd in (jm_cmd, tm_cmd):
         assert "application/00_prepare_cluster_bins.sh" in cmd
         assert "application/01_cluster_common.sh" in cmd
@@ -97,14 +112,16 @@ def test_application_run_scripts_launch_standalone_job_and_taskmanager():
         # the in-job helper comes from flyt's package (the flyt layer), not from the command
         assert 'FLYT_HELPER=("$PYTHON_BIN" -m ytsaurus_flyt.run_scripts.application.flyt_job_helper)' in cmd
         assert "def cmd_wait_jobmanager" not in cmd
-        # cluster options live in config.yaml, written by application/01_cluster_common.sh before the role script
-        assert "FLYT_FLINK_CONF_EOF" in cmd
-        assert "jobmanager.rpc.port: '27051'" in cmd
-        assert "parallelism.default: '4'" in cmd
+        # cluster options live in config.yaml: the job writes the file, the script installs it
+        assert 'cp "$ROOT_DIR/flyt_config.yaml" "$FLINK_CONF_DIR/config.yaml"' in cmd
+        assert "FLYT_FLINK_CONF_EOF" not in cmd
         assert 'rm -f "$FLINK_CONF_DIR/flink-conf.yaml"' in cmd
         assert "-Djobmanager.rpc.port=27051" not in cmd  # TMs still pass the discovered port
         assert "-Dparallelism.default" not in cmd
         assert "FLYT_FLINK_ARGS" not in cmd
+    for task in spec["tasks"].values():
+        assert "jobmanager.rpc.port: '27051'" in _config(task)
+        assert "parallelism.default: '4'" in _config(task)
     assert 'standalone-job.sh" start-foreground' in jm_cmd
     assert "--job-classname org.apache.flink.client.python.PythonDriver" in jm_cmd
     assert "set -- pipeline.py --x 1" in jm_cmd
@@ -125,22 +142,22 @@ def test_application_run_scripts_launch_standalone_job_and_taskmanager():
 def test_application_sidecar_command_runs_on_both_roles():
     spec = _build(_app_config(sidecar_command="python -m svc.agent --port 4400"))
     for task in (JOBMANAGER_TASK, TASKMANAGER_TASK):
-        cmd = spec["tasks"][task]["command"]
+        cmd = _script(spec["tasks"][task])
         assert "application/02_start_sidecar.sh" in cmd
         assert "FLYT_SIDECAR_COMMAND='python -m svc.agent --port 4400'" in cmd
         assert cmd.index("application/01_cluster_common.sh") < cmd.index("application/02_start_sidecar.sh")
     assert cmd.index("application/02_start_sidecar.sh") < cmd.index("application/taskmanager.sh")
-    without = _build(_app_config())["tasks"][TASKMANAGER_TASK]["command"]
+    without = _script(_build(_app_config())["tasks"][TASKMANAGER_TASK])
     assert "FLYT_SIDECAR_COMMAND=''" in without
 
 
 def test_application_taskmanager_script_uses_configured_discovery_timeout():
-    tm_cmd = _build(_app_config(discovery_timeout=45))["tasks"][TASKMANAGER_TASK]["command"]
+    tm_cmd = _script(_build(_app_config(discovery_timeout=45))["tasks"][TASKMANAGER_TASK])
     assert "--timeout 45" in tm_cmd
 
 
 def test_application_jobmanager_script_completes_the_operation_after_exit_zero():
-    jm_cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
+    jm_cmd = _script(_build(_app_config())["tasks"][JOBMANAGER_TASK])
     assert 'complete-operation --operation-id "$YT_OPERATION_ID"' in jm_cmd
     assert "while true" not in jm_cmd
     assert "re-running the pipeline" not in jm_cmd
@@ -159,7 +176,8 @@ def test_application_unpacked_layers_keep_the_unpack_fragment_and_drop_layer_pat
         yt_client=_CLIENT,
     ).build()
     for task in spec["tasks"].values():
-        assert "common/01_unpack_runtime_squashfs.sh" in task["command"]
+        # the bootstrap unpacks the layers it is told about
+        assert task["environment"]["FLYT_SQUASHFS_LAYERS"] == "runtime.squashfs"
         assert "layer_paths" not in task
         assert "tmpfs_path" not in task
 
@@ -199,14 +217,17 @@ def test_minicluster_spec_is_unchanged_by_application_fields():
             job_yt_proxy="http://jobs-proxy",
         )
     )
-    assert with_app_fields == plain
     assert set(plain["tasks"]) == {MINICLUSTER_TASK}
     task = plain["tasks"][MINICLUSTER_TASK]
+    # the fields travel with the job, and its script ignores them
+    assert _script(with_app_fields["tasks"][MINICLUSTER_TASK]) == _script(task)
+    with_app_fields["tasks"][MINICLUSTER_TASK]["environment"]["FLYT_JOB"] = task["environment"]["FLYT_JOB"]
+    assert with_app_fields == plain
     assert "restart_completed_jobs" not in task  # exit 0 ends the operation in every mode
     assert "gang_options" not in task
     assert "FLYT_YT_PROXY" not in task["environment"]
-    assert "application/01_cluster_common.sh" not in task["command"]
-    assert "minicluster/run.sh" in task["command"]
+    assert "application/01_cluster_common.sh" not in _script(task)
+    assert "minicluster/run.sh" in _script(task)
     assert "annotations" not in plain
 
 
@@ -217,34 +238,84 @@ def test_minicluster_job_sized_as_one_taskmanager():
     task = _minicluster_spec(cfg)["tasks"][MINICLUSTER_TASK]
     assert (task["cpu_limit"], task["memory_limit"]) == (3, 6 * 1024 * 1024 * 1024)
     # Flink's BashJavaUtils lays out the JVM in the job
-    assert "minicluster/00_taskmanager_memory.sh" in task["command"]
-    assert "parseResourceParamsAndExportLogs GET_TM_RESOURCE_PARAMS" in task["command"]
-    assert "-Xmx" not in task["command"].split("env.java.default-opts.all:")[1].splitlines()[0]
+    assert "minicluster/00_taskmanager_memory.sh" in _script(task)
+    assert "parseResourceParamsAndExportLogs GET_TM_RESOURCE_PARAMS" in _script(task)
+    assert "-Xmx" not in _config(task).split("env.java.default-opts.all:")[1].splitlines()[0]
 
 
 def test_application_jobmanager_takes_python_executables_from_the_config():
-    jm_cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
+    jm_cmd = _script(_build(_app_config())["tasks"][JOBMANAGER_TASK])
     assert "-pyexec" not in jm_cmd and "-pyclientexec" not in jm_cmd
     # the job writes its interpreter into config.yaml unless the user's configuration names one
-    assert 'echo "$_key: $PYTHON_BIN" >> "$FLINK_CONF_DIR/config.yaml"' in jm_cmd
+    task = _build(_app_config(flink_config_override={"python.client.executable": "/opt/py"}))["tasks"][JOBMANAGER_TASK]
+    config = job_flink_config({**task["environment"], "PYTHON_BIN": "/sandbox/python-dist/bin/python3"})
+    assert "python.executable: /sandbox/python-dist/bin/python3\n" in config
+    assert "python.client.executable: /opt/py\n" in config
 
 
-def test_pre_built_base_runs_the_system_python_of_the_profile_version():
-    cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
-    # PYTHON_BIN of extra_environment wins over the default path
-    assert 'export PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}"\n' in cmd
-    cmd = _build(_app_config(runtime_python_version="3.11"))["tasks"][JOBMANAGER_TASK]["command"]
-    assert 'export PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3.11}"\n' in cmd
+def test_every_task_runs_the_same_bootstrap_and_differs_by_its_role():
+    spec = _build(_app_config(runtime_python_version="3.11"))
+    jm, tm = spec["tasks"][JOBMANAGER_TASK], spec["tasks"][TASKMANAGER_TASK]
+    assert jm["command"] == tm["command"] == bootstrap_script()
+    assert jm["command"] == _minicluster_spec(FlytConfig(service_name="other"))["tasks"][MINICLUSTER_TASK]["command"]
+    assert (jm["environment"]["FLYT_ROLE"], tm["environment"]["FLYT_ROLE"]) == ("jobmanager", "taskmanager")
+    assert {k: v for k, v in jm["environment"].items() if k != "FLYT_ROLE"} == {
+        k: v for k, v in tm["environment"].items() if k != "FLYT_ROLE"
+    }
+    # a pre-built base runs PYTHON_BIN of extra_environment, else the system Python of the profile's version
+    assert jm["environment"]["FLYT_PYTHON_VERSION"] == "3.11"
+    assert 'export PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python${FLYT_PYTHON_VERSION:-3}}"' in jm["command"]
+    assert "FLYT_SQUASHFS_LAYERS" not in jm["environment"]  # mounted layers: nothing to unpack
+    assert json.loads(jm["environment"]["FLYT_JOB"]) == {
+        "command": "pipeline.py --x 1",
+        "service_name": "svc",
+        "cluster_mode": "application",
+        "sidecar_command": "",
+        "discovery_timeout": 300,
+        "flink_options": {"flyt.taskmanager.replicas": "2"},
+    }
+
+
+def test_options_of_a_run_go_over_the_jobs_own_inside_the_job(capsys):
+    task = _build(_app_config(flink_config_override={"pipeline.name": "wc", "taskmanager.memory.process.size": "2g"}))[
+        "tasks"
+    ][TASKMANAGER_TASK]
+    run = {"pipeline": {"name": "query-1"}, "taskmanager.memory.process.size": "3g", "jobmanager.rpc.port": 1}
+    config = job_flink_config({**task["environment"], "FLYT_FLINK_CONF": json.dumps(run)})
+    assert "pipeline.name: query-1" in config and "pipeline.name: wc" not in config
+    # the whole configuration is rendered again, what flyt derives from the options included
+    assert "taskmanager.memory.process.size: 3g" in config
+    assert "taskmanager.memory.task.off-heap.size: 384m" in config
+    assert "taskmanager.memory.process.size: 2g" in _config(task)
+    assert "taskmanager.memory.task.off-heap.size: 256m" in _config(task)
+    assert "jobmanager.rpc.port is always '27051' on YT" in capsys.readouterr().err
+    with pytest.raises(FlinkConfigError, match="not a memory size"):
+        job_flink_config({**task["environment"], "FLYT_FLINK_CONF": '{"taskmanager.memory.process.size": "lots"}'})
+
+
+def test_job_entry_point_writes_the_script_and_replaces_itself_with_it(monkeypatch, tmp_path):
+    task = _minicluster_spec(FlytConfig(service_name="svc"))["tasks"][MINICLUSTER_TASK]
+    executed = {}
+    monkeypatch.delenv("PYTHON_BIN", raising=False)
+    for key, value in {**task["environment"], "ROOT_DIR": str(tmp_path)}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(job_module.os, "execv", lambda path, argv: executed.update(path=path, argv=argv))
+    job_module.main()
+    assert executed == {"path": "/bin/bash", "argv": ["bash", str(tmp_path / "flyt_job.sh")]}
+    assert (tmp_path / "flyt_job.sh").read_text() == _script(task)
+    assert (tmp_path / "flyt_config.yaml").read_text() == _config(task)
+
+    monkeypatch.setenv("FLYT_FLINK_CONF", '{"taskmanager.memory.process.size": "lots"}')
+    with pytest.raises(SystemExit, match="Flink configuration: .*not a memory size"):
+        job_module.main()
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
-@pytest.mark.parametrize("delivery", ["layer_paths", "sandbox_unpack"])
 @pytest.mark.parametrize("mode", ["minicluster", "application"])
-def test_rendered_run_scripts_are_valid_bash(mode, delivery, tmp_path):
+def test_rendered_run_scripts_are_valid_bash(mode, tmp_path):
     cfg = _app_config(cluster_mode=mode, sidecar_command="echo 'a {b}' && sleep 1")
-    unpack = ["//layers/base.squashfs"] if delivery == "sandbox_unpack" else []
     if mode == "application":
-        spec = _build(cfg, unpack_squashfs_layers=unpack)
+        spec = _build(cfg)
     else:
         spec = build_vanilla_operation_spec(
             title="t",
@@ -253,21 +324,20 @@ def test_rendered_run_scripts_are_valid_bash(mode, delivery, tmp_path):
             operation_params=_op(),
             secure_vault={},
             cluster=resolve_flink_cluster(cfg),
-            unpack_squashfs_layers=unpack,
         ).build()
     for name, task in spec["tasks"].items():
         script = tmp_path / f"{name}.sh"
-        script.write_text(task["command"])
+        script.write_text(_script(task))
         result = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
         assert result.returncode == 0, f"{name}: {result.stderr}"
 
 
 def test_minicluster_job_runs_the_script_with_the_flink_config_as_its_context():
     spec = _minicluster_spec(FlytConfig(service_name="svc", flink_config_override={"pipeline.name": "wc"}))
-    cmd = spec["tasks"][MINICLUSTER_TASK]["command"]
-    assert cmd.index("common/06_write_flink_conf.sh") < cmd.index("minicluster/run.sh")
-    assert "pipeline.name: wc" in cmd
-    assert "rest.port: '27050'" in cmd
+    cmd = _script(spec["tasks"][MINICLUSTER_TASK])
+    assert cmd.index("common/06_install_flink_conf.sh") < cmd.index("minicluster/run.sh")
+    assert "pipeline.name: wc" in _config(spec["tasks"][MINICLUSTER_TASK])
+    assert "rest.port: '27050'" in _config(spec["tasks"][MINICLUSTER_TASK])
     assert '"$PYTHON_BIN" -m ytsaurus_flyt.run_scripts.minicluster.flyt_minicluster "$FLINK_CONF_DIR" "$@" 1>&2' in cmd
     assert 'announce_web_ui "$SLOT_IP"' in cmd
     assert "annotations" not in spec
@@ -275,33 +345,33 @@ def test_minicluster_job_runs_the_script_with_the_flink_config_as_its_context():
 
 def test_both_modes_get_the_same_user_flink_options():
     user = {"pipeline.name": "wc", "execution.checkpointing.interval": "30s", "restart-strategy.type": "fixed-delay"}
-    commands = [
-        _minicluster_spec(FlytConfig(service_name="svc", flink_config_override=user))["tasks"][MINICLUSTER_TASK][
-            "command"
-        ],
-        *(t["command"] for t in _build(_app_config(flink_config_override=user))["tasks"].values()),
+    configs = [
+        _config(
+            _minicluster_spec(FlytConfig(service_name="svc", flink_config_override=user))["tasks"][MINICLUSTER_TASK]
+        ),
+        *(_config(t) for t in _build(_app_config(flink_config_override=user))["tasks"].values()),
     ]
-    for cmd in commands:
+    for config in configs:
         for key, value in user.items():
-            assert f"{key}: {value}" in cmd
+            assert f"{key}: {value}" in config
 
 
 def test_application_jobmanager_runs_the_script_and_never_fails_after_the_driver():
-    jm_cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
+    jm_cmd = _script(_build(_app_config())["tasks"][JOBMANAGER_TASK])
     assert 'JOB_ENTRY=(-py "$1")' in jm_cmd and '"${JOB_ENTRY[@]}" "$@" 1>&2' in jm_cmd
     # a refused complete_operation must not fail the JobManager job and re-run the pipeline
     assert '|| echo "complete_operation failed' in jm_cmd
 
 
 def test_application_taskmanager_exits_zero_once_the_jobmanager_job_completed():
-    tm_cmd = _build(_app_config())["tasks"][TASKMANAGER_TASK]["command"]
+    tm_cmd = _script(_build(_app_config())["tasks"][TASKMANAGER_TASK])
     assert 'wait-job-completed --operation-id "$YT_OPERATION_ID" --job-id "$JM_JOB_ID"' in tm_cmd
     assert 'kill -TERM "$TM_PID"' in tm_cmd
     assert tm_cmd.index('if [ -f "$_FLYT_JM_DONE" ]; then') < tm_cmd.rindex('exit "$EXIT_CODE"')
 
 
 def test_jobmanager_announces_the_web_ui_like_the_minicluster_job():
-    jm_cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
+    jm_cmd = _script(_build(_app_config())["tasks"][JOBMANAGER_TASK])
     assert 'announce_web_ui "$REST_HOST"' in jm_cmd
     assert "kubectl port-forward -n default pod/end-0 27050:27050" in jm_cmd  # from common/00_set_essentials.sh
 

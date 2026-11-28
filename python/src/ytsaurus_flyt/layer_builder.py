@@ -20,6 +20,7 @@ from ytsaurus_flyt.container_runtime import (
     python_slim_image,
     run_expect_zero,
 )
+from ytsaurus_flyt.run_script import bootstrap_script
 from ytsaurus_flyt.wheel_utils import CONSTRAINTS_FILE, download_runtime_wheels
 
 if TYPE_CHECKING:
@@ -31,9 +32,10 @@ logger = logging.getLogger(__name__)
 BASE_LAYER_VERSION = 1
 
 
-# Pure-Python packages flyt's in-job code imports (the SQL runner); the flyt layer takes them from this
-# installation, next to flyt's own package.
-FLYT_JOB_PACKAGES = ("sqlparse",)
+# Packages flyt's in-job code imports (the job entry point, the SQL runner); the flyt layer takes their Python
+# files from this installation, next to flyt's own package. They must work without their compiled extensions,
+# which belong to the client's interpreter (PyYAML falls back to its pure-Python parser).
+FLYT_JOB_PACKAGES = ("PyYAML", "sqlparse")
 
 # Node attributes: the packages of a base layer, and what a user_deps layer was built from.
 BASE_PACKAGES_ATTRIBUTE = "flyt_packages"
@@ -81,6 +83,12 @@ def flyt_is_under_development() -> bool:
 def flyt_layer_path(config: FlytConfig) -> str:
     """Cypress path of the layer with this flyt's package: its directory plus the flyt version."""
     return f"{config.squashfs_layer_dirs['flyt']}/flyt-{ytsaurus_flyt.__version__}.squashfs"
+
+
+def flyt_bootstrap_path(config: FlytConfig) -> str:
+    """Cypress path of this flyt's job command (``run_scripts/bootstrap.sh``), next to its layer: launchers
+    without a flyt of their own ship it as a file and run it."""
+    return f"{config.squashfs_layer_dirs['flyt']}/flyt-{ytsaurus_flyt.__version__}.sh"
 
 
 def _run_mksquashfs(
@@ -353,8 +361,8 @@ def build_flyt_squashfs(config: FlytConfig, output_squashfs: str) -> None:
         for name in FLYT_JOB_PACKAGES:
             dist = distribution(name)
             for file in dist.files or []:
-                # Top-level files only: nothing from bin/ or other directories outside site-packages.
-                if ".." not in file.parts and "__pycache__" not in file.parts:
+                # Files of site-packages only (nothing from bin/), and no extensions built for this interpreter.
+                if ".." not in file.parts and "__pycache__" not in file.parts and file.suffix not in (".so", ".pyd"):
                     dst = os.path.join(rt_target, *file.parts)
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copy2(dist.locate_file(file), dst)
@@ -482,6 +490,7 @@ def ensure_flyt_layer(yt_client: YtClient, config: FlytConfig, *, force_rebuild:
         out_local = os.path.join(tmp, "flyt.squashfs")
         build_flyt_squashfs(config, out_local)
         upload_squashfs_layer(yt_client, out_local, remote_path)
+    yt_client.write_file(flyt_bootstrap_path(config), bootstrap_script().encode("utf-8"))
 
     logger.info("Uploaded SquashFS layer to %s", remote_path)
     return remote_path

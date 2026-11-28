@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import posixpath
-import shlex
-from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 from yt.wrapper import YtClient
@@ -13,28 +12,30 @@ from yt.wrapper.spec_builders import VanillaSpecBuilder
 
 from ytsaurus_flyt.application import ApplicationCluster, application_cluster
 from ytsaurus_flyt.config import FlytConfig
-from ytsaurus_flyt.flink_conf import (
-    FLINK_REST_PORT,
-    flink_config_warnings,
-    render_flink_config_yaml,
-    user_flink_config,
-)
+from ytsaurus_flyt.flink_conf import flink_config_warnings, user_flink_config
+from ytsaurus_flyt.job import FLYT_JOB_ENV, FLYT_ROLE_ENV, job_description
 from ytsaurus_flyt.job_proxy import job_yt_proxy
 from ytsaurus_flyt.minicluster import MiniCluster, minicluster
 from ytsaurus_flyt.models import MIB, OperationParams
+from ytsaurus_flyt.run_script import (
+    JOBMANAGER_TASK,
+    TASKMANAGER_TASK,
+    _split_job_command_tokens_posix,
+    bootstrap_script,
+)
 from ytsaurus_flyt.yt_client import proxy_url_from_client
 
 logger = logging.getLogger(__name__)
 
 # Environment read by the application-mode run scripts and the in-job helper.
 FLYT_YT_PROXY_ENV = "FLYT_YT_PROXY"
+# Environment read by run_scripts/bootstrap.sh: the layers to unpack, and the Python of a pre-built base.
+FLYT_SQUASHFS_LAYERS_ENV = "FLYT_SQUASHFS_LAYERS"
+FLYT_PYTHON_VERSION_ENV = "FLYT_PYTHON_VERSION"
 
-# Vanilla task names: one task per role in application mode, one for the MiniCluster job.
+# Vanilla task names: one task per role in application mode (JOBMANAGER_TASK, TASKMANAGER_TASK), one for the
+# MiniCluster job.
 MINICLUSTER_TASK = "flink_minicluster"
-JOBMANAGER_TASK = "jobmanager"
-TASKMANAGER_TASK = "taskmanager"
-
-_RUN_SCRIPTS_DIR = Path(__file__).parent / "run_scripts"
 
 # The Flink cluster of a run, its YT jobs with their config.yaml: an application cluster or a MiniCluster.
 FlinkCluster = Union[ApplicationCluster, MiniCluster]
@@ -70,19 +71,6 @@ def max_failed_job_count(config: FlytConfig, cluster: FlinkCluster) -> int:
     return DEFAULT_MAX_FAILED_JOB_COUNT
 
 
-def _split_job_command_tokens_posix(job_command: str) -> list[str]:
-    """POSIX shell tokenization for job command strings (exec runs on Linux)."""
-    s = (job_command or "").strip()
-    if not s:
-        return []
-    return shlex.split(s, posix=True)
-
-
-def _job_args_for_shell(job_command: str) -> str:
-    """Shell word list for ``set --`` (shlex-split + quote each token)."""
-    return " ".join(shlex.quote(p) for p in _split_job_command_tokens_posix(job_command))
-
-
 def _extract_service_name(job_command: str) -> str:
     parts = _split_job_command_tokens_posix(job_command)
     for part in parts:
@@ -92,68 +80,6 @@ def _extract_service_name(job_command: str) -> str:
                 return segments[1]
             return segments[0]
     return "unknown"
-
-
-def _script_fragments(*, unpack_squashfs_layers: bool, role: Optional[str]) -> List[str]:
-    """Ordered run-script fragments for a MiniCluster job or an application-mode role."""
-    ordered = ["common/00_set_essentials.sh"]
-    if unpack_squashfs_layers:
-        ordered.append("common/01_unpack_runtime_squashfs.sh")
-    ordered += ["common/02_prepare_flink_home.sh"]
-    if role is not None:
-        ordered.append("application/00_prepare_cluster_bins.sh")
-    ordered += [
-        "common/03_prepare_libs.sh",
-        "common/04_prepare_service.sh",
-        "common/05_prepare_job_env.sh",
-        "common/06_write_flink_conf.sh",
-    ]
-    if role is None:
-        ordered += ["minicluster/00_taskmanager_memory.sh", "minicluster/run.sh"]
-    elif role == JOBMANAGER_TASK:
-        ordered += ["application/01_cluster_common.sh", "application/02_start_sidecar.sh", "application/jobmanager.sh"]
-    elif role == TASKMANAGER_TASK:
-        ordered += ["application/01_cluster_common.sh", "application/02_start_sidecar.sh", "application/taskmanager.sh"]
-    else:
-        raise ValueError(f"Unknown application-mode role: {role!r}")
-    return ordered
-
-
-def _build_run_script(
-    job_command: str,
-    config: FlytConfig,
-    service_name: str,
-    *,
-    unpack_squashfs_layers: Sequence[str] = (),
-    role: Optional[str] = None,
-    flink_config: Mapping[str, str],
-) -> str:
-    result_script = ["#!/bin/bash", "set -e"]
-    # Values are substituted into the templates, not re-formatted, so braces in them are safe.
-    fmt: Dict[str, Any] = {
-        "job_args": _job_args_for_shell(job_command),
-        "service_name": service_name,
-        # The base layer's bundled CPython replaces it (common/02_prepare_flink_home.sh).
-        "python_bin": f"/usr/bin/python{config.runtime_python_version.strip() or '3'}",
-        "squashfs_layers": " ".join(shlex.quote(posixpath.basename(p)) for p in unpack_squashfs_layers),
-        "rest_port": FLINK_REST_PORT,
-        "flink_conf_yaml": render_flink_config_yaml(flink_config).rstrip("\n"),
-    }
-    if role is not None:
-        fmt.update(
-            {
-                "sidecar_command": shlex.quote(config.sidecar_command) if config.sidecar_command else "''",
-                "discovery_timeout": config.discovery_timeout,
-            }
-        )
-
-    for name in _script_fragments(unpack_squashfs_layers=bool(unpack_squashfs_layers), role=role):
-        script_path = _RUN_SCRIPTS_DIR / name
-        result_script.append(f"echo 'Running {name}...' 1>&2")
-        with open(script_path, encoding="utf-8") as script_file:
-            result_script.append(script_file.read().format(**fmt))
-
-    return "\n".join(result_script)
 
 
 DEFAULT_TASK_SPEC = {
@@ -196,6 +122,8 @@ def build_vanilla_operation_spec(
 ) -> VanillaSpecBuilder:
     """Build a Vanilla operation spec to launch a Flink job.
 
+    The command of every task is ``run_scripts/bootstrap.sh``; the job itself travels in the environment
+    (:mod:`ytsaurus_flyt.job`) and its run script and ``config.yaml`` are rendered inside the job.
     ``cluster`` comes from :func:`resolve_flink_cluster`. A :class:`~ytsaurus_flyt.minicluster.MiniCluster` yields a
     single task whose script gets the generated ``config.yaml`` as its context configuration. An
     :class:`~ytsaurus_flyt.application.ApplicationCluster` yields a gang ``jobmanager`` task and a ``taskmanager``
@@ -223,7 +151,12 @@ def build_vanilla_operation_spec(
     else:
         # JVM flags go to config.yaml (env.java.*): FLINK_ENV_JAVA_OPTS would make the gateway ignore them.
         logger.info("MiniCluster job: %d cpu, %dm", cluster.cpu, cluster.memory // MIB)
-    flink_config = cluster.flink_config
+    job = job_description(job_command, config, service_name, cluster.flink_options)
+    environment[FLYT_JOB_ENV] = json.dumps(job, sort_keys=True)
+    if unpack_squashfs_layers:
+        environment[FLYT_SQUASHFS_LAYERS_ENV] = " ".join(posixpath.basename(p) for p in unpack_squashfs_layers)
+    if config.runtime_python_version.strip():
+        environment[FLYT_PYTHON_VERSION_ENV] = config.runtime_python_version.strip()
     environment.update(config.extra_environment)
 
     common_task_spec: Dict[str, Any] = {
@@ -231,6 +164,7 @@ def build_vanilla_operation_spec(
         "file_paths": operation_params.file_paths,
         "environment": environment,
     }
+    command = bootstrap_script()
     if operation_params.layer_paths:
         common_task_spec["layer_paths"] = operation_params.layer_paths
 
@@ -243,50 +177,34 @@ def build_vanilla_operation_spec(
         _begin_task(
             builder,
             JOBMANAGER_TASK,
-            command=_build_run_script(
-                job_command,
-                config,
-                service_name,
-                unpack_squashfs_layers=unpack_squashfs_layers,
-                role=JOBMANAGER_TASK,
-                flink_config=flink_config,
-            ),
+            command=command,
             job_count=1,
             cpu=resources.jobmanager_cpu,
             memory=resources.jobmanager_process_memory,
             # Any JobManager failure restarts the whole cluster with a new incarnation.
-            task_spec={**common_task_spec, "gang_options": {}},
+            task_spec={
+                **common_task_spec,
+                "environment": {**environment, FLYT_ROLE_ENV: JOBMANAGER_TASK},
+                "gang_options": {},
+            },
             layer_paths=operation_params.layer_paths,
         )
         _begin_task(
             builder,
             TASKMANAGER_TASK,
-            command=_build_run_script(
-                job_command,
-                config,
-                service_name,
-                unpack_squashfs_layers=unpack_squashfs_layers,
-                role=TASKMANAGER_TASK,
-                flink_config=flink_config,
-            ),
+            command=command,
             job_count=resources.taskmanager_count,
             cpu=resources.taskmanager_size.cpu,
             memory=resources.taskmanager_size.memory,
             # Not a gang task: a lost TaskManager is restarted alone and Flink restarts the job.
-            task_spec=common_task_spec,
+            task_spec={**common_task_spec, "environment": {**environment, FLYT_ROLE_ENV: TASKMANAGER_TASK}},
             layer_paths=operation_params.layer_paths,
         )
     else:
         _begin_task(
             builder,
             MINICLUSTER_TASK,
-            command=_build_run_script(
-                job_command,
-                config,
-                service_name,
-                unpack_squashfs_layers=unpack_squashfs_layers,
-                flink_config=flink_config,
-            ),
+            command=command,
             job_count=1,
             cpu=cluster.cpu,
             memory=cluster.memory,

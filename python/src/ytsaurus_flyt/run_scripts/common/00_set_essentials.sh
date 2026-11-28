@@ -1,7 +1,3 @@
-# A pre-built base: PYTHON_BIN of extra_environment, else the system Python of the profile's version.
-export PYTHON_BIN="${{PYTHON_BIN:-{python_bin}}}"
-export PYFLINK_CLIENT_EXECUTABLE="$PYTHON_BIN"
-export ROOT_DIR="$(pwd -P)"
 export FLINK_HOME="$ROOT_DIR/flink"
 export FLINK_LIB_DIR="$FLINK_HOME/lib"
 export FLINK_OPT_DIR="$FLINK_HOME/opt"
