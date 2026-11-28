@@ -6,9 +6,17 @@ import pytest
 import yaml
 from click.testing import CliRunner
 
-from ytsaurus_flyt.__main__ import cli
+from ytsaurus_flyt.__main__ import STARTER_ENVIRONMENT, cli
 from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.yt_client import env_yt_token
+
+
+@pytest.fixture(autouse=True)
+def cluster_environment(monkeypatch):
+    """The cluster's environment document of every test; ``{}`` is a cluster without one."""
+    environment: dict = {}
+    monkeypatch.setattr("ytsaurus_flyt.__main__.load_environment", lambda _client, _path: environment)
+    return environment
 
 
 def test_env_yt_token_ignores_empty_string(monkeypatch) -> None:
@@ -279,6 +287,27 @@ def test_ui_wait_fails_on_terminal_state(monkeypatch, tmp_path: Path) -> None:
     assert "failed" in result.output
 
 
+def test_the_environment_is_read_for_a_profile_without_a_pool(monkeypatch, tmp_path: Path, cluster_environment):
+    monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("YT_POOL", raising=False)
+    monkeypatch.delenv("FLYT_POOL", raising=False)
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "p1.yaml").write_text("proxy: http://x\n", encoding="utf-8")
+    (tmp_path / "active").write_text("p1\n", encoding="utf-8")
+    monkeypatch.setattr("ytsaurus_flyt.__main__.make_yt_client", lambda _p: object())
+    cluster_environment["flink_version"] = "1.20.9"
+    result = CliRunner().invoke(cli, ["validate"], catch_exceptions=False)
+    assert "flink_version: 1.20.9" in result.output
+
+
+def test_profile_add_writes_the_proxy_and_the_pool(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
+    result = CliRunner().invoke(cli, ["profile", "add", "p", "--proxy", "http://x"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    profile = yaml.safe_load((tmp_path / "profiles" / "p.yaml").read_text(encoding="utf-8"))
+    assert profile == {"proxy": "http://x", "pool": "default"}
+
+
 def test_run_detach_short_flag_maps_to_sync_false(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
     _write_profile(tmp_path, "p1")
@@ -490,3 +519,102 @@ def test_run_rejects_a_dynamic_option_without_a_value(monkeypatch, tmp_path: Pat
     result = CliRunner().invoke(cli, ["run", "-D", "pipeline.name", "--wheel", "svc.whl", "x.py"])
     assert result.exit_code != 0
     assert "expected KEY=VALUE" in result.output
+
+
+def test_run_takes_the_cluster_environment_under_the_profile(monkeypatch, tmp_path: Path, cluster_environment) -> None:
+    monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
+    profiles = tmp_path / "profiles"
+    profiles.mkdir(parents=True)
+    (profiles / "p.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "proxy": "http://cluster.example:80",
+                "pool": "mine",
+                "jar_scan_folder": "",  # an empty value does not hide the environment's
+                "extra_environment": {"MY": "1"},
+                "flink_config_override": {"taskmanager.memory.process.size": "8g"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "active").write_text("p\n", encoding="utf-8")
+    cluster_environment.update(
+        {
+            "version": 1,
+            "flyt_version": "0.3.1",
+            "pre_built_layer_paths": ["//porto/base"],
+            "runtime_python_version": "3.10",
+            "jar_scan_folder": "//sys/flink/libraries",
+            "extra_environment": {"JAVA_HOME": "/opt/jdk11"},
+            "flink_config_override": {"taskmanager.memory.process.size": "4g", "flyt.taskmanager.cpu.cores": "2"},
+        }
+    )
+    captured = {}
+    monkeypatch.setattr("ytsaurus_flyt.__main__.launch_vanilla_job", lambda **kw: captured.update(kw))
+    monkeypatch.setattr("ytsaurus_flyt.__main__.make_yt_client", lambda _p: object())
+
+    result = CliRunner().invoke(cli, ["run", "--wheel", "w.whl", "--headless", "-d", "p.py"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    cfg = captured["config"]
+    assert cfg.pre_built_layer_paths == ["//porto/base"]
+    assert cfg.runtime_python_version == "3.10"
+    assert cfg.jar_scan_folder == "//sys/flink/libraries"
+    assert cfg.extra_environment == {"JAVA_HOME": "/opt/jdk11", "MY": "1"}
+    assert cfg.flink_config_override == {"taskmanager.memory.process.size": "8g", "flyt.taskmanager.cpu.cores": "2"}
+    assert captured["pool"] == "mine"
+
+
+def test_environment_publish_validates_and_writes_the_document(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
+    _write_profile(tmp_path, "p")
+    (tmp_path / "active").write_text("p\n", encoding="utf-8")
+    calls = []
+
+    existing = set()
+
+    class FakeYt:
+        def exists(self, path):
+            return path in existing
+
+        def create(self, node_type, path, recursive, ignore_existing):
+            calls.append(("create", node_type, path))
+
+        def set(self, path, value):
+            calls.append(("set", path, value))
+
+    monkeypatch.setattr("ytsaurus_flyt.__main__.make_yt_client", lambda _p: FakeYt())
+    env = tmp_path / "env.yaml"
+    env.write_text(
+        "flink_version: 1.20.1\nflyt_version: 0.3.1\nextra_environment: {JAVA_HOME: /jdk}\n", encoding="utf-8"
+    )
+    result = CliRunner().invoke(cli, ["environment", "publish", str(env)], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    document = {
+        "flink_version": "1.20.1",
+        "flyt_version": "0.3.1",
+        "extra_environment": {"JAVA_HOME": "/jdk"},
+        "version": 1,
+    }
+    assert calls == [("create", "document", "//sys/flink/environment"), ("set", "//sys/flink/environment", document)]
+
+    calls.clear()
+    env.write_text("proxy: http://x\n", encoding="utf-8")
+    result = CliRunner().invoke(cli, ["environment", "publish", str(env), "--path", "//home/e"], catch_exceptions=False)
+    assert result.exit_code != 0 and "Not fields of a cluster environment: ['proxy']" in result.output
+    env.write_text("java_home: /jdk\n", encoding="utf-8")
+    result = CliRunner().invoke(cli, ["environment", "publish", str(env)], catch_exceptions=False)
+    assert result.exit_code != 0 and "The environment file has fields flyt no longer reads" in result.output
+    env.write_text("squashfs_compression: brotli\n", encoding="utf-8")
+    result = CliRunner().invoke(cli, ["environment", "publish", str(env)], catch_exceptions=False)
+    assert result.exit_code != 0 and "squashfs_compression must be one of" in result.output
+    assert calls == []
+
+    # no file: the starter environment, only for a cluster that has none
+    result = CliRunner().invoke(cli, ["environment", "publish"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert calls[-1] == ("set", "//sys/flink/environment", {**STARTER_ENVIRONMENT, "version": 1})
+    calls.clear()
+    existing.add("//sys/flink/environment")
+    result = CliRunner().invoke(cli, ["environment", "publish"], catch_exceptions=False)
+    assert result.exit_code != 0 and "pass a file to replace it" in result.output
+    assert calls == []
