@@ -37,7 +37,7 @@ For proxy/pool, precedence: CLI flags > env vars (`FLYT_PROXY` / `YT_PROXY` / `F
 
 ### Example YAML
 
-`flyt profile add` writes a starter; extend with any `FlytConfig` field:
+`flyt profile add` writes a starter (only `proxy` and `pool` on a cluster with an [environment](#cluster-environment)); extend with any `FlytConfig` field:
 
 ```yaml
 proxy: http://localhost:50005
@@ -55,6 +55,26 @@ flink_config_override:
   flyt.taskmanager.cpu.cores: "1"           # cpu (and task slots) of each TaskManager
   taskmanager.memory.process.size: 2g       # container of each TaskManager
 ```
+
+### Cluster environment
+
+Fields that are the same for every run on a cluster (layers, versions, `extra_environment`, JARs, default Flink options) can live on the cluster instead of every profile. `flyt environment publish <file.yaml>` writes them as a Cypress document, `//sys/flyt/environment` by default:
+
+```yaml
+flink_version: "1.20.1"
+runtime_python_version: "3.10"
+squashfs_layer_dirs:
+  base: //home/flyt/layers/base
+  flyt: //home/flyt/layers/flyt
+jar_scan_folder: //home/flyt/libraries
+runtime_jar_basenames: [flink-connector-ytsaurus]
+flink_config_override:
+  taskmanager.memory.process.size: 4g
+```
+
+flyt reads the document on every command and lays the profile over it: the profile's non-empty values win, mappings such as `flink_config_override` merge key by key. A profile on such a cluster needs only `proxy` and `pool`. `environment_path` in the profile picks another document; without it a cluster that has none works from the profile alone. `flyt run` logs which fields came from the environment.
+
+The document may also hold `flyt_version`: the version of the `flyt` layer for launchers that have no flyt of their own.
 
 ## Layers
 
@@ -79,6 +99,7 @@ Conceptually, application mode is a standalone Flink cluster on Kubernetes in ap
 |---------|-------------|
 | `flyt run <script>` | Build wheel, submit [Vanilla](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/vanilla) job |
 | `flyt build-layer <names>` | Build SquashFS layers of the active profile (`base`, `flyt`, `user_deps`) and upload them ([docs/layers.md](docs/layers.md)); `--force` rebuilds existing ones |
+| `flyt environment publish <file>` | Write the [cluster environment](#cluster-environment) of the active profile's cluster |
 | `flyt validate` | Check profile, layers, tools (`unzip`), optional connectivity |
 | `flyt jobshell` | Interactive shell into a running job (needs `tornado`) |
 | `flyt ui` | Print the Flink Web UI URL of a running flyt operation (`--wait`, `--open`) |

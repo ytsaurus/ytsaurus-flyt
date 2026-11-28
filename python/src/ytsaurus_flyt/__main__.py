@@ -29,7 +29,12 @@ from ytsaurus_flyt.layer_builder import (
     flyt_is_under_development,
 )
 from ytsaurus_flyt.profiles import (
+    DEFAULT_ENVIRONMENT_PATH,
+    apply_environment,
+    environment_document,
+    environment_path,
     list_profile_names,
+    load_environment,
     load_profile_dict,
     profile_dict_to_flyt_config,
     profile_yaml_path,
@@ -66,8 +71,8 @@ def _setup_logging() -> None:
     )
 
 
-def _load_flyt_config_from_profile(ctx: Optional[click.Context]) -> Tuple[FlytConfig, Dict[str, Any]]:
-    """Load FlytConfig and raw profile dict from the active or selected profile."""
+def _load_profile_dict(ctx: Optional[click.Context]) -> Dict[str, Any]:
+    """Raw profile dict of the active or selected profile."""
     gp = ctx.obj.get("profile") if ctx else None
     name = resolve_effective_profile_name(gp)
     if not name:
@@ -75,13 +80,35 @@ def _load_flyt_config_from_profile(ctx: Optional[click.Context]) -> Tuple[FlytCo
             "No profile selected. Run: flyt profile add <name> --proxy URL && flyt profile select <name>"
         )
     try:
-        profile_data = load_profile_dict(name)
+        return load_profile_dict(name)
     except FileNotFoundError as e:
         raise click.ClickException(str(e)) from e
+
+
+def _load_flyt_config_from_profile(
+    ctx: Optional[click.Context], cli_proxy: Optional[str] = None
+) -> Tuple[FlytConfig, Dict[str, Any]]:
+    """Load FlytConfig and raw profile dict from the active or selected profile. The config is the profile over
+    the cluster's environment, read through the profile's proxy (``cli_proxy`` when given)."""
+    profile_data = _load_profile_dict(ctx)
     try:
-        cfg = profile_dict_to_flyt_config(profile_data)
+        # The pool is not needed to read the environment.
+        proxy: Optional[str] = resolve_proxy_pool(
+            resolve_connection_from_profile(profile_data)[0], "-", cli_proxy, None
+        )[0]
+    except ValueError:
+        proxy = None  # nothing to read the environment from
+    try:
+        environment = load_environment(make_yt_client(proxy), profile_data.get("environment_path")) if proxy else {}
+        cfg = profile_dict_to_flyt_config(apply_environment(environment, profile_data))
     except ValueError as e:
         raise click.ClickException(str(e)) from e
+    if environment:
+        logging.getLogger(__name__).info(
+            "Cluster environment %s: %s",
+            environment_path(profile_data),
+            ", ".join(sorted(environment)),
+        )
     return cfg, profile_data
 
 
@@ -132,10 +159,23 @@ def profile_add(
     proxy: str,
     pool: str,
 ) -> None:
-    """Create a profile. If it is the first profile, it becomes active."""
+    """Create a profile. If it is the first profile, it becomes active.
+
+    On a cluster with an environment document the profile holds only the proxy and the pool; otherwise it
+    gets a starter set of versions and layer directories.
+    """
     if profile_yaml_path(name).exists():
         raise click.ClickException(f"Profile already exists: {name!r}")
     body = _default_profile_body(proxy, pool)
+    try:
+        environment = load_environment(make_yt_client(proxy), None)
+    except Exception as e:  # noqa: BLE001 - an unreachable cluster must not block a local file
+        environment = {}
+        click.echo(f"Could not read the cluster environment ({e}); writing the starter fields.")
+    if environment:
+        # A starter field would go over the cluster's own value.
+        body = {"proxy": proxy, "pool": pool}
+        click.echo(f"Cluster environment {DEFAULT_ENVIRONMENT_PATH} found: the profile holds only proxy and pool.")
     save_profile_dict(name, body)
     names = list_profile_names()
     if len(names) == 1 or not read_active_profile_name():
@@ -240,6 +280,46 @@ def profile_show(name: Optional[str]) -> None:
     click.echo(yaml.safe_dump(data, default_flow_style=False, allow_unicode=True))
 
 
+@cli.group("environment")
+def environment_cli() -> None:
+    """The cluster's environment: profile fields every run on the cluster shares."""
+
+
+@environment_cli.command("publish")
+@click.pass_context
+@click.argument("file", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--path",
+    "path",
+    default=None,
+    help=f"Cypress path of the document (default: environment_path of the profile, or {DEFAULT_ENVIRONMENT_PATH}).",
+)
+def environment_publish(ctx: click.Context, file: Path, path: Optional[str]) -> None:
+    """Write the YAML at FILE as the environment of the active profile's cluster.
+
+    FILE holds profile fields (layers, versions, extra_environment, JARs, Flink options, ...); profiles of the
+    cluster then need only what differs. It may also set flyt_version: the flyt layer for launchers that have
+    no flyt of their own.
+    """
+    _setup_logging()
+    _echo_profile_line(ctx)
+    profile_data = _load_profile_dict(ctx)
+    with open(file, encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    if not isinstance(raw, dict):
+        raise click.ClickException("Environment file must contain a YAML mapping (object).")
+    try:
+        document = environment_document(raw)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+    proxy, _ = _resolve_connection(profile_data, None, None)
+    yt_client = make_yt_client(proxy)
+    path = (path or "").strip() or environment_path(profile_data)
+    yt_client.create("document", path, recursive=True, ignore_existing=True)
+    yt_client.set(path, document)
+    click.echo(f"Cluster environment: {path}")
+
+
 @cli.command("build-layer")
 @click.pass_context
 @click.argument("names", nargs=-1, required=True, type=click.Choice([*SQUASHFS_LAYER_NAMES, "user_deps"]))
@@ -290,7 +370,13 @@ def validate(
     """Check profile and local tools (optional YT connectivity)."""
     _setup_logging()
     _echo_profile_line(ctx)
-    cfg, profile_data = _load_flyt_config_from_profile(ctx)
+    try:
+        cfg, profile_data = _load_flyt_config_from_profile(ctx, proxy)
+    except click.ClickException:
+        raise
+    except Exception as e:  # noqa: BLE001 - an unreachable cluster is a validation result
+        click.echo(f"  [!!] cluster environment: {e}")
+        ctx.exit(1)
     try:
         px, _ = _resolve_connection(profile_data, proxy, pool)
     except click.ClickException:
@@ -394,7 +480,7 @@ def run(
     _setup_logging()
     _echo_profile_line(ctx)
     job_command = shlex.join(list(job_argv))
-    cfg, profile_data = _load_flyt_config_from_profile(ctx)
+    cfg, profile_data = _load_flyt_config_from_profile(ctx, proxy)
     cluster_overrides: Dict[str, Any] = {"cluster_mode": cluster_mode} if cluster_mode is not None else {}
     if base_flink_conf_path is not None:
         # The file replaces the profile's whole Flink configuration for this run.
@@ -534,7 +620,7 @@ def ui(
     """Find and print the Flink Web UI URL of a running flyt operation."""
     _setup_logging()
     _echo_profile_line(ctx)
-    _, profile_data = _load_flyt_config_from_profile(ctx)
+    profile_data = _load_profile_dict(ctx)
     proxy_f, _ = _resolve_connection(profile_data, proxy, None)
     yt_client = make_yt_client(proxy_f)
 

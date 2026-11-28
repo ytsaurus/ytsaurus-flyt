@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 import yaml
 
 from ytsaurus_flyt.config import FlytConfig
 
-PROFILE_META_KEYS = frozenset({"proxy", "pool"})
+if TYPE_CHECKING:
+    from yt.wrapper import YtClient
+
+logger = logging.getLogger(__name__)
+
+PROFILE_META_KEYS = frozenset({"proxy", "pool", "environment_path"})
+
+# The cluster's environment: a Cypress document with profile fields every run on the cluster shares.
+DEFAULT_ENVIRONMENT_PATH = "//sys/flyt/environment"
+ENVIRONMENT_VERSION = 1
+# Keys of the document that are not profile fields. flyt_version is for launchers without a flyt of their own:
+# the version of the flyt layer they take.
+ENVIRONMENT_META_KEYS = frozenset({"version", "flyt_version"})
 
 # Fields flyt no longer reads, with what replaces them; a profile that still has one is rejected.
 REMOVED_PROFILE_KEYS = {
@@ -99,7 +112,7 @@ def save_profile_dict(name: str, data: Dict[str, Any]) -> None:
 
 
 def split_profile_meta(data: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Split profile YAML into meta (proxy, pool) and Flyt fields."""
+    """Split profile YAML into meta (proxy, pool, environment_path) and Flyt fields."""
     meta: Dict[str, Any] = {}
     flyt: Dict[str, Any] = {}
     for k, v in data.items():
@@ -110,18 +123,82 @@ def split_profile_meta(data: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, 
     return meta, flyt
 
 
-def dict_to_flyt_config(data: Dict[str, Any]) -> FlytConfig:
-    """Build FlytConfig from a dict (only known fields)."""
+def _reject_removed_fields(data: Dict[str, Any], source: str) -> None:
     removed = [f"{k}: {hint}" for k, hint in REMOVED_PROFILE_KEYS.items() if k in data]
     if removed:
-        raise ValueError("The profile has fields flyt no longer reads. " + "; ".join(removed))
+        raise ValueError(f"{source} has fields flyt no longer reads. " + "; ".join(removed))
+
+
+def dict_to_flyt_config(data: Dict[str, Any]) -> FlytConfig:
+    """Build FlytConfig from a dict (only known fields)."""
+    _reject_removed_fields(data, "The profile")
     return FlytConfig(**{k: v for k, v in data.items() if k in FlytConfig.__dataclass_fields__})
 
 
 def profile_dict_to_flyt_config(data: Dict[str, Any]) -> FlytConfig:
     """Full profile YAML dict to FlytConfig (meta keys stripped)."""
     _, flyt = split_profile_meta(data)
+    unknown = sorted(set(flyt) - set(FlytConfig.__dataclass_fields__) - set(REMOVED_PROFILE_KEYS))
+    if unknown:
+        logger.warning("Ignoring unknown profile fields: %s", ", ".join(unknown))
     return dict_to_flyt_config(flyt)
+
+
+def _is_empty_value(v: Any) -> bool:
+    if v is None:
+        return True
+    if isinstance(v, str) and not v.strip():
+        return True
+    if isinstance(v, (list, dict)) and len(v) == 0:
+        return True
+    return False
+
+
+def environment_path(profile: Dict[str, Any]) -> str:
+    """Cypress path of the environment document a profile is laid over."""
+    return (profile.get("environment_path") or "").strip() or DEFAULT_ENVIRONMENT_PATH
+
+
+def load_environment(yt_client: YtClient, path: Optional[str]) -> Dict[str, Any]:
+    """The cluster's environment document, ``{}`` when the cluster has none. ``path`` is the profile's
+    ``environment_path``: it must exist, unlike the default one."""
+    from yt.yson import yson_to_json  # noqa: PLC0415
+
+    explicit = (path or "").strip()
+    path = explicit or DEFAULT_ENVIRONMENT_PATH
+    if not yt_client.exists(path):
+        if explicit:
+            raise ValueError(f"environment_path {path} does not exist on the cluster")
+        return {}
+    data = yson_to_json(yt_client.get(path))
+    if not isinstance(data, dict):
+        raise ValueError(f"Cluster environment {path} is not a mapping")
+    if int(data.get("version", ENVIRONMENT_VERSION)) > ENVIRONMENT_VERSION:
+        raise ValueError(f"Cluster environment {path} has version {data['version']}: it needs a newer flyt")
+    _reject_removed_fields(data, f"Cluster environment {path}")
+    return data
+
+
+def apply_environment(environment: Dict[str, Any], profile: Dict[str, Any]) -> Dict[str, Any]:
+    """The profile over the cluster's environment: its non-empty values win, mappings merge key by key."""
+    out = {k: v for k, v in environment.items() if k not in ENVIRONMENT_META_KEYS}
+    for k, v in profile.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = {**out[k], **v}
+        elif k not in out or not _is_empty_value(v):
+            out[k] = v
+    return out
+
+
+def environment_document(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate the fields of a cluster environment and return the document to store."""
+    fields = {k: v for k, v in data.items() if k not in ENVIRONMENT_META_KEYS}
+    _reject_removed_fields(fields, "The environment file")
+    unknown = sorted(set(fields) - set(FlytConfig.__dataclass_fields__))
+    if unknown:
+        raise ValueError(f"Not fields of a cluster environment: {unknown}")
+    FlytConfig(**fields)
+    return {**data, "version": ENVIRONMENT_VERSION}
 
 
 def resolve_connection_from_profile(

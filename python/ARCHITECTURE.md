@@ -70,7 +70,7 @@ The JobManager is a gang YT job, so its failure restarts the whole cluster with 
 ## Runtime and delivery
 
 #### Profiles
-Profiles encapsulate cluster proxy/pool, paths, layers, etc.; every profile key is a field of the launch configuration.
+Profiles encapsulate cluster proxy/pool, paths, layers, etc.; every profile key is a field of the launch configuration. The cluster may keep the fields its runs share in an environment document on Cypress; the launch configuration is the profile laid over it.
 
 #### SquashFS runtime
 The base layer is built by `flyt build-layer base` where you run `flyt` (Docker/Podman) and uploaded to Cypress under a name made of its Flink and Python versions, so exec nodes do not run `pip` per YT job and `flyt run` only references it. It bundles CPython (`python-dist/`), a JRE (`java/`) and PyFlink (`python-runtime/`, `flink/`).
