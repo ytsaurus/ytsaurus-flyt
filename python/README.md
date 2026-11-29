@@ -29,7 +29,8 @@ You can keep several profiles for different clusters or environments.
 
 ```bash
 flyt profile add <name> --proxy <url>
-flyt profile import <file.yaml>
+flyt profile import <file.yaml> --as <name>
+flyt profile select <name>
 ```
 
 Commands use the active profile unless you pass `--profile` or set `FLYT_PROFILE`.
@@ -72,13 +73,13 @@ flink_config_override:
   taskmanager.memory.process.size: 4g
 ```
 
-flyt reads the document on every command and lays the profile over it: the profile's non-empty values win, mappings such as `flink_config_override` merge key by key. A profile on such a cluster needs only `proxy` and `pool`. `environment_path` in the profile picks another document; without it a cluster that has none works from the profile alone. `flyt run` logs which fields came from the environment.
+`flyt run`, `flyt build-layer` and `flyt validate` read the document and lay the profile over it: the profile's non-empty values win, mappings such as `flink_config_override` merge key by key. A profile on such a cluster needs only `proxy` and `pool`. `environment_path` in the profile picks another document; without it a cluster that has none works from the profile alone. These commands log the fields of the document they read. `flyt environment publish` replaces the whole document.
 
 The document may also hold `flyt_version`: the version of the `flyt` layer for launchers that have no flyt of their own. Such a launcher builds the operation from the document alone, see [docs/launcher-contract.md](docs/launcher-contract.md).
 
 ## Layers
 
-The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build-layer <names>`: `base` (CPython, a JRE and PyFlink), `flyt` (the code flyt runs inside the jobs) and `user_deps` (the pipeline's own Python packages). `flyt run` only references them. A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of the base layer. File names, how the layers reach the jobs and pre-built layers are described in [docs/layers.md](docs/layers.md).
+The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build-layer <names>`: `base` (CPython, a JRE and PyFlink), `flyt` (the code flyt runs inside the jobs) and `user_deps` (the pipeline's own Python packages). `flyt run` only references them. A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of the base layer. `flyt build-layer` needs Docker or Podman and network access. File names, how the layers reach the jobs, Python and Java of the jobs and pre-built layers are described in [docs/layers.md](docs/layers.md).
 
 ## Cluster modes
 
@@ -100,8 +101,9 @@ Conceptually, application mode is a standalone Flink cluster on Kubernetes in ap
 | `flyt run <script>` | Build wheel, submit [Vanilla](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/vanilla) job |
 | `flyt build-layer <names>` | Build SquashFS layers of the active profile (`base`, `flyt`, `user_deps`) and upload them ([docs/layers.md](docs/layers.md)); `--force` rebuilds existing ones |
 | `flyt environment publish <file>` | Write the [cluster environment](#cluster-environment) of the active profile's cluster |
-| `flyt validate` | Check profile, layers, tools (`unzip`), optional connectivity |
-| `flyt jobshell` | Interactive shell into a running job (needs `tornado`) |
+| `flyt profile add`, `import`, `select`, `update`, `remove`, `list`, `show` | Manage the local profiles |
+| `flyt validate` | Check the profile, the layers on the cluster and the local tools |
+| `flyt jobshell` | Interactive shell into a running job |
 | `flyt ui` | Print the Flink Web UI URL of a running flyt operation (`--wait`, `--open`) |
 
 Run `flyt <cmd> --help` for all flags.
@@ -113,7 +115,7 @@ With `--wheel` only, pass the script path as it appears inside the unpacked whee
 
 `--mode application --taskmanagers N` runs the pipeline as an application cluster of N TaskManagers ([docs/application-mode.md](docs/application-mode.md)).
 
-`--flink-conf FILE` and `-D KEY=VALUE` pass Flink options for this run, in both modes; with the profile's `base_flink_conf_path` and `flink_config_override` they make up the job's `config.yaml` ([docs/flink-configuration.md](docs/flink-configuration.md)).
+`-D KEY=VALUE` sets a Flink option for this run over the configured ones, in both modes; `--flink-conf FILE` replaces the configured Flink options (`base_flink_conf_path` and `flink_config_override` of the profile and the cluster environment) for this run ([docs/flink-configuration.md](docs/flink-configuration.md)). Both go before the script.
 
 `-d` / `--detach` submits the operation, waits until it materializes, prints the tracking link and exits. Use `flyt ui --wait` afterwards to find the Flink Web UI. Add `--cache-wheel` to reuse the uploaded wheel across runs (needs `wheel_cache_prefix` in the profile).
 
@@ -136,7 +138,7 @@ Statements are split on `;` outside quotes and comments and executed on a `Table
 
 `execution.runtime-mode` comes from a leading `SET` or from the job's Flink configuration
 (`-D execution.runtime-mode=batch`); the default is streaming. The runner waits for the jobs it submitted.
-Progress is reported on stderr as `FLYT_SQL {json}` lines (`query_result`, `job_submitted`, `statement_failed` with the error, ...).
+Progress is reported on stderr as `FLYT_SQL {json}` lines ([docs/launcher-contract.md](docs/launcher-contract.md#flink-sql)).
 The runner and `sqlparse` come with the `flyt` layer; pre-built layers without it must hold flyt's package with its dependencies.
 See [examples/simple_sql](examples/simple_sql).
 

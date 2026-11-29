@@ -21,9 +21,17 @@ user_deps:
 
 `flyt build-layer user_deps` installs them for `runtime_python_version` and leaves out what the base layer already has. The base layer's packages are pip constraints of that build: a package PyFlink brings (`numpy`, `pandas`, `requests`, ...) keeps the base layer's version, and asking for another one fails. The layer remembers the packages and the base it was built from: after a change of either `flyt run` fails until the layer is rebuilt, and a rebuild replaces the file. Profiles with different packages need different paths.
 
-flyt ships the layers as operation files and the job unpacks them in its sandbox; the build also puts the `unsquashfs` helper the job needs next to the base layer. The layers are built for `linux/amd64` in Docker or Podman. `JAVA_HOME` in `extra_environment` makes the jobs use that Java instead of the bundled JRE.
+## Building
 
-A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of `squashfs_layer_dirs.base`. YT then mounts them as the job's root filesystem (`layer_paths`, exec nodes with the Porto job environment), with `user_deps` and the `flyt` layer on top when they are set; without the `flyt` directory the pre-built layers must hold the same flyt as the client. The jobs take Python and Java from `PYTHON_BIN` and `JAVA_HOME` in `extra_environment`; without `PYTHON_BIN` they run `/usr/bin/python<runtime_python_version>` (`/usr/bin/python3` when unset):
+`flyt build-layer` needs Docker or Podman and network access (container images, PyPI). The layers are built for `linux/amd64`.
+
+## How the layers reach the jobs
+
+flyt ships the layers as operation files and the job unpacks them in its sandbox, a later layer over the earlier ones: `base`, `user_deps`, `flyt`. This works with any job environment of the exec nodes; the build puts the `unsquashfs` helper the job needs next to the base layer. From the exec node the job still takes `bash` and, to unpack the service wheel of a `.py` job, `unzip`.
+
+## Pre-built layers
+
+A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of `squashfs_layer_dirs.base`. YT then mounts them as the job's root filesystem (`layer_paths`, exec nodes with the Porto job environment), with `user_deps` and the `flyt` layer on top when they are set; without the `flyt` directory the pre-built layers must hold the same flyt as the client. The list goes to YT as it is, after flyt's own layers.
 
 ```yaml
 pre_built_layer_paths:
@@ -35,3 +43,14 @@ extra_environment:
 squashfs_layer_dirs:
   flyt: //home/flyt/layers/flyt
 ```
+
+With mounted layers the sandbox is a tmpfs: what the job puts there (the service wheel, JARs, logs) counts against the container's memory. A `user_deps` layer over pre-built layers is built without constraints, so its packages go over the base's.
+
+## Python and Java
+
+| Base | Python | Java |
+|---|---|---|
+| flyt's base layer | the bundled CPython, always: PyFlink in the layer is built for it | the bundled JRE, or `JAVA_HOME` of `extra_environment` |
+| pre-built layers | `PYTHON_BIN` of `extra_environment`, else `/usr/bin/python<runtime_python_version>` (`/usr/bin/python3` when unset) | `JAVA_HOME` of `extra_environment` |
+
+A base layer built by flyt and listed in `pre_built_layer_paths` counts as flyt's: the job finds its CPython at `/python-dist`.

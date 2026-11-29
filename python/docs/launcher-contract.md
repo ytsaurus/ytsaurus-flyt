@@ -27,7 +27,8 @@ One task `flink_minicluster` in `minicluster` mode; in `application` mode a task
 - Layers. Without `pre_built_layer_paths`: the base and flyt layers and `flyt_unsquashfs` in `file_paths`, their file
   names in `FLYT_SQUASHFS_LAYERS` (space-separated, the base first). With them: `layer_paths` with the flyt layer first,
   then the pre-built ones, and no `FLYT_SQUASHFS_LAYERS`.
-- `copy_files: true`, `memory_reserve_factor: 1.0`.
+- `copy_files: true`, `memory_reserve_factor: 1.0`, `max_speculative_job_count_per_task: 0`; with `layer_paths` also `tmpfs_path: "."`.
+- JARs of `jar_scan_folder` (`runtime_jar_basenames`, the latest version of each) and `extra_file_paths` in `file_paths`.
 - Resources from the Flink options of the run:
 
 | Task | `cpu_limit` | `memory_limit` | `job_count` |
@@ -42,11 +43,11 @@ Memory sizes are Flink's: a number with an optional `k`, `m` or `g` suffix (bina
 
 | Variable | Value |
 |---|---|
-| `FLYT_JOB` | JSON: `command` (the job as a shell word list), `service_name`, `cluster_mode`, `sidecar_command`, `discovery_timeout`, `flink_options` (the options the launcher takes as given, e.g. the environment's) |
+| `FLYT_JOB` | JSON, every key required: `command` (string, the job's command line), `service_name` (string), `cluster_mode` (`minicluster` or `application`), `sidecar_command` (string, may be empty), `discovery_timeout` (seconds, integer), `flink_options` (flat mapping of strings: the options the launcher takes as given, e.g. the environment's) |
 | `FLYT_ROLE` | `jobmanager` or `taskmanager`; unset for `flink_minicluster` |
 | `FLYT_FLINK_CONF` | optional JSON of Flink options that go over `flink_options`, e.g. those of one query; nested or flat keys |
 | `FLYT_SQUASHFS_LAYERS` | see above |
-| `FLYT_PYTHON_VERSION` | `runtime_python_version` with `pre_built_layer_paths`: the jobs run `/usr/bin/python<version>` unless `extra_environment` sets `PYTHON_BIN` |
+| `FLYT_PYTHON_VERSION` | `runtime_python_version`, when set; read with `pre_built_layer_paths`: the jobs run `/usr/bin/python<version>` unless `extra_environment` sets `PYTHON_BIN` |
 | `FLYT_YT_PROXY` | `application` mode: the YT HTTP proxy as the jobs reach it, for JobManager discovery |
 | `YT_ALLOW_HTTP_REQUESTS_TO_YT_FROM_JOB` | `1` |
 
@@ -56,4 +57,4 @@ The operation's `secure_vault` holds `YT_TOKEN` (and `YT_USER` where needed) of 
 
 The script is one more file of every task, named `script.sql` in the sandbox, and the job is flyt's SQL runner:
 `"command": "-m ytsaurus_flyt.sql_runner ../script.sql"`, with the runner's arguments after it and `service_name`
-`flyt_sql_job`. The runner reports its progress on stderr as `FLYT_SQL {json}` lines.
+`flyt_sql_job`. The runner reports its progress on stderr as `FLYT_SQL {json}` lines with an `event` key: `script_started`, `query_result` (row count, columns), `job_submitted` (job id), `statement_failed` (the error), `script_finished`.

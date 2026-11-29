@@ -78,8 +78,8 @@ class FlytConfig:
 
     job_yt_proxy: str = ""
     """YT HTTP proxy as reachable from inside the jobs, for ``application`` mode discovery.
-    Defaults to the client proxy; set it when the client goes through a tunnel or port-forward
-    (e.g. ``http-proxies.default.svc.cluster.local`` for a Kind cluster reached via localhost).
+    Defaults to the client proxy, or to the cluster's own proxy hosts when the client proxy is a loopback
+    address (a tunnel or port-forward); set it when neither is reachable from the jobs.
     """
 
     extra_file_paths: List[str] = field(default_factory=list)
