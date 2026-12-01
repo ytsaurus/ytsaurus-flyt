@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import tech.ytsaurus.client.ApiServiceClient;
 import tech.ytsaurus.client.YTsaurusClient;
 import tech.ytsaurus.client.request.GetTabletInfos;
 import tech.ytsaurus.client.request.TabletInfo;
@@ -40,6 +41,14 @@ public final class YTsaurusQueueOffsetInitializer implements YtQueueOffsetInitia
                         "partitionIndex must be between zero and the queue partition count");
             }
         }
+        return readTabletOffsets(client, queuePath, partitionIndexes, startupMode);
+    }
+
+    static Map<Integer, Long> readTabletOffsets(
+            ApiServiceClient client,
+            YPath queuePath,
+            List<Integer> partitionIndexes,
+            YtQueueStartupMode startupMode) {
         if (partitionIndexes.isEmpty()) {
             return Map.of();
         }
@@ -58,12 +67,12 @@ public final class YTsaurusQueueOffsetInitializer implements YtQueueOffsetInitia
         for (int index = 0; index < partitionIndexes.size(); index++) {
             offsets.put(
                     partitionIndexes.get(index),
-                    getInitialOffset(tabletInfos.get(index)));
+                    getInitialOffset(tabletInfos.get(index), startupMode));
         }
         return offsets;
     }
 
-    private long getInitialOffset(TabletInfo tabletInfo) {
+    private static long getInitialOffset(TabletInfo tabletInfo, YtQueueStartupMode startupMode) {
         switch (startupMode) {
             case EARLIEST:
                 return tabletInfo.getTrimmedRowCount();
