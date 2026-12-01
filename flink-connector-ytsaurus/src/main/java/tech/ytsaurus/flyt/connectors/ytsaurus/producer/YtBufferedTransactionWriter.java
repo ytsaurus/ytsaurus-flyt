@@ -44,6 +44,7 @@ public final class YtBufferedTransactionWriter {
     private final Duration commitTransactionPeriod;
     private final Duration flushModificationPeriod;
     private final Duration transactionTimeout;
+    private final boolean preserveWriteOrder;
     private final Atomicity atomicity;
     private final RetryStrategy retryStrategy;
     private final Runnable onCommitSuccess;
@@ -81,6 +82,7 @@ public final class YtBufferedTransactionWriter {
             Duration commitTransactionPeriod,
             Duration flushModificationPeriod,
             Duration transactionTimeout,
+            boolean preserveWriteOrder,
             Atomicity atomicity,
             RetryStrategy retryStrategy,
             Runnable onCommitSuccess,
@@ -94,6 +96,7 @@ public final class YtBufferedTransactionWriter {
         this.commitTransactionPeriod = commitTransactionPeriod;
         this.flushModificationPeriod = flushModificationPeriod;
         this.transactionTimeout = transactionTimeout;
+        this.preserveWriteOrder = preserveWriteOrder;
         this.atomicity = atomicity;
         this.retryStrategy = retryStrategy;
         this.onCommitSuccess = onCommitSuccess;
@@ -332,6 +335,9 @@ public final class YtBufferedTransactionWriter {
         commitTransactionLock.lock();
         try {
             if (rowsInBuffer.get() != 0) {
+                if (preserveWriteOrder) {
+                    awaitPreviousModification();
+                }
                 if (currentTransaction == null) {
                     currentTransaction = createTransaction();
                     log.info("Start transaction {} for table {}", currentTransaction.getId(), path);
@@ -347,6 +353,22 @@ public final class YtBufferedTransactionWriter {
         } finally {
             commitTransactionLock.unlock();
         }
+    }
+
+    @SneakyThrows
+    private void awaitPreviousModification() {
+        checkError();
+        if (transactionDataBuffer.isEmpty()) {
+            return;
+        }
+        // In ordered mode only the last submitted batch can still be in flight.
+        try {
+            transactionDataBuffer.get(0).get(transactionTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
+        }
+        transactionDataBuffer.clear();
     }
 
     private void resetModificationBuffer() {

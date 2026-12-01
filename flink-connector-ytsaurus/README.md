@@ -977,11 +977,16 @@ its response was lost, this replay can produce duplicates. `NO_RETRY` disables t
 commit retries. Errors before commit or after retries are exhausted fail the task
 instead of discarding rows.
 
-Without `sink.partition-index`, YTsaurus chooses a mounted tablet. With it, every row
-from this sink is written to that partition. Multiple sink subtasks can append
-concurrently; there is no global ordering guarantee. Even with one subtask and a fixed
-partition, asynchronous modification batches within a transaction can be appended in
-a different order. Keep the queue schema and tablet layout unchanged while the job is running.
+By default, one writer can send several batches concurrently and YTsaurus can append
+them in a different order. Set `'sink.preserve-write-order' = 'true'` to send batches
+in input order. The writer can buffer the next batch while the previous one is in flight,
+then waits for acknowledgement before sending it. This can reduce throughput.
+
+Ordering applies to the rows from one sink subtask in one queue partition. Use
+`sink.partition-index` to send all rows to a fixed tablet. Otherwise YTsaurus chooses
+a mounted tablet. Other subtasks can append independently. For distributed transactions,
+visibility across commits also depends on the table's [commit ordering](https://ytsaurus.tech/docs/en/user-guide/dynamic-tables/ordered-dynamic-tables).
+Keep the queue schema and tablet layout unchanged while the job is running.
 
 The writer retains buffered and uncommitted rows in memory. Both row limits must
 be positive, and their sum must not exceed `100000`. These limits count rows, so
@@ -1008,9 +1013,10 @@ Credentials are resolved on the task at runtime.
 | `rows-in-transaction-limit` | Integer | `99000` | Commit threshold for rows sent to the current transaction |
 | `flush-modification-period` | Duration | `1 s` | Period for sending buffered rows to the transaction; `0 ms` disables this background task |
 | `commit-transaction-period` | Duration | `10 s` | Transaction commit period; `0 ms` disables periodic commits |
-| `transaction-timeout` | Duration | `5 min` | Maximum wait for pending modifications before commit; at least `1 s`. Does not override RPC timeouts |
+| `transaction-timeout` | Duration | `5 min` | Maximum wait for pending modifications before commit or before sending the next ordered batch. Minimum `1 s`. RPC timeouts are configured separately |
 | `retry-strategy` | Enum | `EXPONENTIAL` | Commit retry strategy: `EXPONENTIAL` or `NO_RETRY`; retries replay rows in a new transaction and may produce duplicates |
 | `sink.partition-index` | Integer | - | Fixed zero-based partition index; otherwise YTsaurus selects the tablet |
+| `sink.preserve-write-order` | Boolean | `false` | Wait for the previous batch from this writer to be acknowledged before sending the next one |
 | `sink.parallelism` | Integer | - | Optional positive Flink sink parallelism |
 
 ## Contributing

@@ -92,6 +92,21 @@ class YTsaurusQueueSinkFactoryTest {
 
     @ParameterizedTest
     @NullSource
+    @ValueSource(strings = {"false", "true"})
+    void passesWriteOrderToRuntimeSink(String preserveWriteOrder) {
+        Map<String, String> options = validOptions();
+        if (preserveWriteOrder != null) {
+            options.put("sink.preserve-write-order", preserveWriteOrder);
+        }
+        DynamicTableSink sink = createSink(options).copy();
+        SinkV2Provider provider = (SinkV2Provider) sink.getSinkRuntimeProvider(mock(DynamicTableSink.Context.class));
+
+        assertThat(provider.createSink()).extracting("writerOptions.preserveWriteOrder")
+                .isEqualTo(Boolean.parseBoolean(preserveWriteOrder));
+    }
+
+    @ParameterizedTest
+    @NullSource
     @ValueSource(strings = {"EXPONENTIAL", "NO_RETRY"})
     void preservesRetryStrategyInCopyAndRuntime(String configuredStrategy) {
         Map<String, String> options = validOptions();
@@ -154,6 +169,7 @@ class YTsaurusQueueSinkFactoryTest {
             "transaction-timeout, 1 ns",
             "transaction-timeout, 999 ms",
             "sink.partition-index, -1",
+            "sink.preserve-write-order, UNKNOWN",
             "sink.parallelism, 0",
             "sink.parallelism, -1",
             "retry-strategy, UNKNOWN",

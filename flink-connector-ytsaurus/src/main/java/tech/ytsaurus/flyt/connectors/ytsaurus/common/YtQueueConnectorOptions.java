@@ -36,6 +36,11 @@ public class YtQueueConnectorOptions {
                     .intType()
                     .noDefaultValue();
 
+    public static final ConfigOption<Boolean> SINK_PRESERVE_WRITE_ORDER =
+            ConfigOptions.key("sink.preserve-write-order")
+                    .booleanType()
+                    .defaultValue(false);
+
     public static final ConfigOption<YtQueueStartupMode> STARTUP_MODE =
             ConfigOptions.key("scan.startup.mode")
                     .enumType(YtQueueStartupMode.class)

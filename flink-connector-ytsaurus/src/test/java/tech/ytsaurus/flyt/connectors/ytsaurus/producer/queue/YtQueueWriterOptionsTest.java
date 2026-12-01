@@ -15,9 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class YtQueueWriterOptionsTest {
     @ParameterizedTest
     @CsvSource({"0, 3", "2, 0", "2, 3", "0, 0"})
-    void keepsLimitsPeriodsAndPartitionAfterSerialization(long flushSeconds, long commitSeconds) throws Exception {
+    void preservesWriterOptionsAfterSerialization(long flushSeconds, long commitSeconds) throws Exception {
         YtQueueWriterOptions options = new YtQueueWriterOptions(
-                20, 80, Duration.ofSeconds(flushSeconds), Duration.ofSeconds(commitSeconds), Duration.ofSeconds(7), 2);
+                20, 80, Duration.ofSeconds(flushSeconds), Duration.ofSeconds(commitSeconds),
+                Duration.ofSeconds(7), 2, true);
 
         YtQueueWriterOptions restored = InstantiationUtil.clone(options, getClass().getClassLoader());
 
@@ -27,6 +28,7 @@ class YtQueueWriterOptionsTest {
         assertThat(restored.getCommitTransactionPeriod()).isEqualTo(Duration.ofSeconds(commitSeconds));
         assertThat(restored.getTransactionTimeout()).isEqualTo(Duration.ofSeconds(7));
         assertThat(restored.getPartitionIndex()).isEqualTo(2);
+        assertThat(restored.isPreserveWriteOrder()).isTrue();
     }
 
     @ParameterizedTest
@@ -73,6 +75,7 @@ class YtQueueWriterOptionsTest {
         assertThat(options.getCommitTransactionPeriod()).isEqualTo(Duration.ofMillis(1));
         assertThat(options.getTransactionTimeout()).isEqualTo(Duration.ofSeconds(1));
         assertThat(options.getPartitionIndex()).isNull();
+        assertThat(options.isPreserveWriteOrder()).isFalse();
     }
 
     @ParameterizedTest

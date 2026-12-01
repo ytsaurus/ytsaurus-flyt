@@ -92,6 +92,7 @@ class YtQueueSinkWriter implements SinkWriter<RowData> {
                     .commitTransactionPeriod(writerOptions.getCommitTransactionPeriod())
                     .flushModificationPeriod(writerOptions.getFlushModificationPeriod())
                     .transactionTimeout(writerOptions.getTransactionTimeout())
+                    .preserveWriteOrder(writerOptions.isPreserveWriteOrder())
                     .atomicity(Atomicity.Full)
                     .retryStrategy(retryStrategy.get())
                     .onCommitSuccess(() -> { })
