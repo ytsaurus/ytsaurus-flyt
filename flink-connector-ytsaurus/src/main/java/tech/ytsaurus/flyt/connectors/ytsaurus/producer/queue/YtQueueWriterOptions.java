@@ -24,6 +24,7 @@ public final class YtQueueWriterOptions implements Serializable {
     private final Integer partitionIndex;
     private final boolean preserveWriteOrder;
 
+    /** Keeps the original signature for binary compatibility and sets {@code preserveWriteOrder} to {@code false}. */
     public YtQueueWriterOptions(
             int rowsInModificationLimit,
             int rowsInTransactionLimit,

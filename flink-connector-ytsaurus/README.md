@@ -979,8 +979,11 @@ instead of discarding rows.
 
 By default, one writer can send several batches concurrently and YTsaurus can append
 them in a different order. Set `'sink.preserve-write-order' = 'true'` to send batches
-in input order. The writer can buffer the next batch while the previous one is in flight,
-then waits for acknowledgement before sending it. This can reduce throughput.
+in input order. Between flushes, `write()` can buffer rows while the previous batch is in flight.
+Before sending the next batch, a flush waits up to `transaction-timeout` for YTsaurus
+to acknowledge the previous one. A size-triggered flush waits in `write()`. A periodic
+flush holds the buffer lock while it waits, so `write()` can block even when the buffer
+has room. Slow acknowledgements can therefore cause backpressure upstream.
 
 Ordering applies to the rows from one sink subtask in one queue partition. Use
 `sink.partition-index` to send all rows to a fixed tablet. Otherwise YTsaurus chooses

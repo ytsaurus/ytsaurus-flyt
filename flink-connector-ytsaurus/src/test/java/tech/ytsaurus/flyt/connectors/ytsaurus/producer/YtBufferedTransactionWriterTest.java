@@ -187,16 +187,16 @@ class YtBufferedTransactionWriterTest {
     }
 
     @Test
-    void orderedWriterBuffersTheNextBatchWhileWaitingForTheFirstAcknowledgement() {
+    void orderedWriterTimesOutWithoutSendingTheNextBatch() {
         CompletableFuture<Void> firstAck = new CompletableFuture<>();
         when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class))).thenReturn(firstAck);
         YtBufferedTransactionWriter writer = writerBuilder()
                 .preserveWriteOrder(true)
-                .transactionTimeout(Duration.ofSeconds(1))
+                .transactionTimeout(Duration.ZERO)
                 .build();
 
         writeRows(writer, 1, 2, 3, 4);
-        assertThrows(TimeoutException.class, writer::flushModifications);
+        assertThrows(TimeoutException.class, writer::flush);
 
         assertThat(rowIds(requests(transaction))).containsExactly(1L, 2L);
         verify(transaction, never()).commit();

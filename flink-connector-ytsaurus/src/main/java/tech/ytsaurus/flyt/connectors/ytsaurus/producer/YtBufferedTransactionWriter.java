@@ -21,6 +21,7 @@ import lombok.Builder;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 import org.apache.flink.util.concurrent.RetryStrategy;
 import tech.ytsaurus.client.ApiServiceTransaction;
 import tech.ytsaurus.client.YTsaurusClient;
@@ -361,7 +362,7 @@ public final class YtBufferedTransactionWriter {
         if (transactionDataBuffer.isEmpty()) {
             return;
         }
-        // In ordered mode only the last submitted batch can still be in flight.
+        Preconditions.checkState(transactionDataBuffer.size() == 1, "Ordered writer has multiple pending batches");
         try {
             transactionDataBuffer.get(0).get(transactionTimeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
