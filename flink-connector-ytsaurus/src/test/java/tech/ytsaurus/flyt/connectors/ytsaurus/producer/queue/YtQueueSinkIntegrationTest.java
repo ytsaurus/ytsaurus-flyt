@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import tech.ytsaurus.client.YTsaurusClient;
 import tech.ytsaurus.client.request.CreateNode;
 import tech.ytsaurus.client.request.MountTable;
@@ -110,8 +110,9 @@ class YtQueueSinkIntegrationTest {
     }
 
     @ParameterizedTest
-    @EnumSource(YtQueueWriteMode.class)
-    void boundedFlinkJobCommitsFullBatchesAndFinalPartialBatch(YtQueueWriteMode mode) throws Exception {
+    @CsvSource({"ROW, false", "COLUMN, false", "ROW, true", "COLUMN, true"})
+    void boundedFlinkJobWritesBatchesAcrossTransactions(YtQueueWriteMode mode, boolean preserveWriteOrder)
+            throws Exception {
         createQueue(mode);
         Configuration configuration = new Configuration();
         configuration.setString("rest.bind-port", "0");
@@ -119,7 +120,8 @@ class YtQueueSinkIntegrationTest {
         StreamExecutionEnvironment environment = StreamExecutionEnvironment.createLocalEnvironment(1, configuration);
         List<RowData> input = LongStream.rangeClosed(1, ROW_COUNT).mapToObj(YtQueueSinkIntegrationTest::row)
                 .collect(Collectors.toList());
-        environment.fromCollection(input, InternalTypeInfo.of(ROW_TYPE)).sinkTo(createSink(mode, true));
+        environment.fromCollection(input, InternalTypeInfo.of(ROW_TYPE))
+                .sinkTo(createSink(mode, true, preserveWriteOrder));
 
         environment.execute("YT queue Sink V2 integration: " + mode);
 
@@ -139,9 +141,12 @@ class YtQueueSinkIntegrationTest {
                 assertThat(payload.get("name").textValue()).isEqualTo(name(id));
             }
         }
-        // Asynchronous modifications in one transaction may reach YT in a different order.
-        assertThat(ids).containsExactlyInAnyOrderElementsOf(
-                LongStream.rangeClosed(1, ROW_COUNT).boxed().collect(Collectors.toList()));
+        List<Long> expected = LongStream.rangeClosed(1, ROW_COUNT).boxed().collect(Collectors.toList());
+        if (preserveWriteOrder) {
+            assertThat(ids).containsExactlyElementsOf(expected);
+        } else {
+            assertThat(ids).containsExactlyInAnyOrderElementsOf(expected);
+        }
     }
 
     @Test
@@ -190,7 +195,7 @@ class YtQueueSinkIntegrationTest {
         queueMounted = true;
     }
 
-    private Sink<RowData> createSink(YtQueueWriteMode mode, boolean bounded) {
+    private Sink<RowData> createSink(YtQueueWriteMode mode, boolean bounded, boolean preserveWriteOrder) {
         Map<String, String> options = new HashMap<>();
         options.put("connector", "ytsaurus-queue");
         options.put("proxy", proxy);
@@ -204,6 +209,9 @@ class YtQueueSinkIntegrationTest {
             options.put("sink.value-column", "payload");
         }
         options.put("sink.partition-index", "0");
+        if (preserveWriteOrder) {
+            options.put("sink.preserve-write-order", "true");
+        }
         options.put("rows-in-modification-limit", "2");
         options.put("rows-in-transaction-limit", "5");
         options.put("flush-modification-period", "0 ms");
@@ -225,7 +233,7 @@ class YtQueueSinkIntegrationTest {
     private OneInputStreamOperatorTestHarness<RowData, CommittableMessage<Void>> createHarness() throws Exception {
         OneInputStreamOperatorTestHarness<RowData, CommittableMessage<Void>> harness =
                 new OneInputStreamOperatorTestHarness<>(
-                        new SinkWriterOperatorFactory<RowData, Void>(createSink(YtQueueWriteMode.ROW, false)),
+                        new SinkWriterOperatorFactory<RowData, Void>(createSink(YtQueueWriteMode.ROW, false, false)),
                         new RowDataSerializer(ROW_TYPE));
         harness.getStreamConfig().setCheckpointingEnabled(true);
         return harness;

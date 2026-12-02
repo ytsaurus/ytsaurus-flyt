@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
+import org.apache.flink.util.ExceptionUtils;
 import org.apache.flink.util.concurrent.FixedRetryStrategy;
 import org.apache.flink.util.concurrent.RetryStrategy;
 import org.junit.jupiter.api.BeforeEach;
@@ -165,6 +166,58 @@ class YtBufferedTransactionWriterTest {
         assertThat(writer.getFailedRowCount()).isZero();
         assertThat(writer.isBusy()).isFalse();
         verify(transaction).commit();
+    }
+
+    @Test
+    void orderedWriterSendsBufferedRowsAfterThePreviousAcknowledgement() {
+        CompletableFuture<Void> firstAck = new CompletableFuture<>();
+        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+                .thenReturn(firstAck, CompletableFuture.completedFuture(null));
+        YtBufferedTransactionWriter writer = writerBuilder().preserveWriteOrder(true).build();
+
+        writeRows(writer, 1, 2, 3, 4);
+        firstAck.complete(null);
+        writer.write(() -> row(5));
+        writer.flush();
+
+        assertThat(requests(transaction)).extracting(request -> rowIds(List.of(request)))
+                .containsExactly(List.of(1L, 2L), List.of(3L, 4L), List.of(5L));
+        assertThat(writer.getCommittedRowCount()).isEqualTo(5);
+        verify(transaction).commit();
+    }
+
+    @Test
+    void orderedWriterTimesOutWithoutSendingTheNextBatch() {
+        CompletableFuture<Void> firstAck = new CompletableFuture<>();
+        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class))).thenReturn(firstAck);
+        YtBufferedTransactionWriter writer = writerBuilder()
+                .preserveWriteOrder(true)
+                .transactionTimeout(Duration.ZERO)
+                .build();
+
+        writeRows(writer, 1, 2, 3, 4);
+        assertThrows(TimeoutException.class, writer::flush);
+
+        assertThat(rowIds(requests(transaction))).containsExactly(1L, 2L);
+        verify(transaction, never()).commit();
+    }
+
+    @Test
+    void failedOrderedModificationPreventsCommitOfTheFollowingBatch() {
+        IOException failure = new IOException("first modification failed");
+        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+                .thenReturn(CompletableFuture.failedFuture(failure));
+        YtBufferedTransactionWriter writer = writerBuilder().preserveWriteOrder(true).build();
+
+        Exception propagated = assertThrows(Exception.class, () -> {
+            writeRows(writer, 1, 2, 3, 4);
+            writer.flush();
+        });
+
+        assertThat(ExceptionUtils.findThrowable(propagated, IOException.class)).contains(failure);
+        assertThat(writer.getCommittedRowCount()).isZero();
+        verify(transaction).modifyRows(any(ModifyRowsRequest.Builder.class));
+        verify(transaction, never()).commit();
     }
 
     @Test
@@ -499,7 +552,7 @@ class YtBufferedTransactionWriterTest {
         }
     }
 
-    private YtBufferedTransactionWriter newWriter(Duration commitPeriod, Duration flushPeriod) {
+    private YtBufferedTransactionWriter.YtBufferedTransactionWriterBuilder writerBuilder() {
         return YtBufferedTransactionWriter.builder()
                 .client(client)
                 .path(PATH)
@@ -507,12 +560,18 @@ class YtBufferedTransactionWriterTest {
                 .rowsInModificationLimit(2)
                 .rowsInTransactionLimit(10)
                 .transactionTimeout(TRANSACTION_TIMEOUT)
-                .commitTransactionPeriod(commitPeriod)
-                .flushModificationPeriod(flushPeriod)
+                .commitTransactionPeriod(COMMIT_PERIOD)
+                .flushModificationPeriod(FLUSH_PERIOD)
                 .atomicity(Atomicity.Full)
                 .retryStrategy(noRetry())
                 .onCommitSuccess(() -> { })
-                .onTransactionCommitted(() -> { })
+                .onTransactionCommitted(() -> { });
+    }
+
+    private YtBufferedTransactionWriter newWriter(Duration commitPeriod, Duration flushPeriod) {
+        return writerBuilder()
+                .commitTransactionPeriod(commitPeriod)
+                .flushModificationPeriod(flushPeriod)
                 .build();
     }
 
@@ -525,16 +584,9 @@ class YtBufferedTransactionWriterTest {
     private YtBufferedTransactionWriter newWriter(int modificationLimit, int transactionLimit,
                                                  RetryStrategy retries, Runnable onCommitSuccess,
                                                  Runnable onTransactionCommitted, Runnable commitListener) {
-        return YtBufferedTransactionWriter.builder()
-                .client(client)
-                .path(PATH)
-                .schema(SCHEMA)
+        return writerBuilder()
                 .rowsInModificationLimit(modificationLimit)
                 .rowsInTransactionLimit(transactionLimit)
-                .transactionTimeout(TRANSACTION_TIMEOUT)
-                .commitTransactionPeriod(COMMIT_PERIOD)
-                .flushModificationPeriod(FLUSH_PERIOD)
-                .atomicity(Atomicity.Full)
                 .retryStrategy(retries)
                 .onCommitSuccess(onCommitSuccess)
                 .onTransactionCommitted(onTransactionCommitted)
@@ -595,6 +647,12 @@ class YtBufferedTransactionWriterTest {
 
     private static Map<String, ?> row(long id) {
         return Map.of("id", id, "payload", "row-" + id);
+    }
+
+    private static void writeRows(YtBufferedTransactionWriter writer, long... ids) {
+        for (long id : ids) {
+            writer.write(() -> row(id));
+        }
     }
 
     private static RetryStrategy noRetry() {

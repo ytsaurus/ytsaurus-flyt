@@ -59,6 +59,7 @@ import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOpti
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.POLL_BACKOFF;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.READ_MODE;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.SINK_PARTITION_INDEX;
+import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.SINK_PRESERVE_WRITE_ORDER;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.SINK_VALUE_COLUMN;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.SPECIFIC_OFFSETS;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.STARTUP_MODE;
@@ -105,6 +106,7 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
             TRANSACTION_TIMEOUT,
             RETRY_STRATEGY,
             SINK_PARTITION_INDEX,
+            SINK_PRESERVE_WRITE_ORDER,
             FactoryUtil.SINK_PARALLELISM,
             FactoryUtil.SOURCE_PARALLELISM);
 
@@ -245,7 +247,8 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
                     options.getOptional(FLUSH_MODIFICATION_PERIOD).orElse(DEFAULT_FLUSH_MODIFICATION_PERIOD),
                     options.getOptional(COMMIT_TRANSACTION_PERIOD).orElse(DEFAULT_COMMIT_TRANSACTION_PERIOD),
                     options.getOptional(TRANSACTION_TIMEOUT).orElse(DEFAULT_TRANSACTION_TIMEOUT),
-                    options.getOptional(SINK_PARTITION_INDEX).orElse(null));
+                    options.getOptional(SINK_PARTITION_INDEX).orElse(null),
+                    options.get(SINK_PRESERVE_WRITE_ORDER));
         } catch (IllegalArgumentException e) {
             throw new ValidationException("Invalid queue writer options", e);
         }
