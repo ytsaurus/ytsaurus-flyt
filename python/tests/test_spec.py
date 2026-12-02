@@ -114,6 +114,7 @@ def test_build_vanilla_operation_spec_layer_paths_and_tmpfs():
         operation_params=op,
         cluster=resolve_flink_cluster(config),
         secure_vault={},
+        bootstrap_path="//home/flyt/flyt-bootstrap-1.0.sh",
     )
     spec = builder.build()
     task = spec["tasks"][MINICLUSTER_TASK]
@@ -136,6 +137,7 @@ def test_build_vanilla_operation_spec_unpacked_layers_no_layer_paths_in_task():
         operation_params=op,
         cluster=resolve_flink_cluster(config),
         secure_vault={},
+        bootstrap_path="//home/flyt/flyt-bootstrap-1.0.sh",
         unpack_squashfs_layers=["//layer.squashfs"],
     )
     spec = builder.build()
@@ -154,11 +156,12 @@ def test_build_vanilla_operation_spec_environment_no_hardcoded_flink_paths():
         operation_params=op,
         cluster=resolve_flink_cluster(config),
         secure_vault={},
+        bootstrap_path="//home/flyt/flyt-bootstrap-1.0.sh",
     )
     spec = builder.build()
     env = spec["tasks"][MINICLUSTER_TASK]["environment"]
     assert "JAVA_HOME" not in env  # the bundled JRE, unless extra_environment names another Java
-    assert 'export JAVA_HOME="${JAVA_HOME:-$_root/java}"' in spec["tasks"][MINICLUSTER_TASK]["command"]
+    assert 'export JAVA_HOME="${JAVA_HOME:-$_root/java}"' in bootstrap_script()
     assert "FLINK_HOME" not in env
     assert "FLINK_LIB_DIR" not in env
     assert env["YT_ALLOW_HTTP_REQUESTS_TO_YT_FROM_JOB"] == "1"
@@ -173,6 +176,7 @@ def test_build_vanilla_operation_spec_java_opts_in_config_yaml():
         config=config,
         operation_params=op,
         secure_vault={},
+        bootstrap_path="//home/flyt/flyt-bootstrap-1.0.sh",
         cluster=resolve_flink_cluster(config),
     )
     task = builder.build()["tasks"][MINICLUSTER_TASK]

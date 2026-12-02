@@ -63,6 +63,7 @@ def _build(config: FlytConfig, **kwargs):
         config=config,
         operation_params=_op(),
         secure_vault={},
+        bootstrap_path="//home/flyt/flyt-bootstrap-1.0.sh",
         cluster=resolve_flink_cluster(config),
         **kwargs,
     ).build()
@@ -165,6 +166,7 @@ def test_application_unpacked_layers_are_named_in_the_environment_and_drop_layer
         config=cfg,
         operation_params=OperationParams(file_paths=["//tmp/runtime.squashfs", "//tmp/wheel.whl"], pool="pool"),
         secure_vault={},
+        bootstrap_path="//home/flyt/flyt-bootstrap-1.0.sh",
         unpack_squashfs_layers=["//tmp/runtime.squashfs"],
         cluster=resolve_flink_cluster(cfg),
         yt_client=_CLIENT,
@@ -196,6 +198,7 @@ def _minicluster_spec(cfg: FlytConfig) -> dict:
         config=cfg,
         operation_params=_op(),
         secure_vault={},
+        bootstrap_path="//home/flyt/flyt-bootstrap-1.0.sh",
         cluster=resolve_flink_cluster(cfg),
     ).build()
 
@@ -250,7 +253,8 @@ def test_application_jobmanager_takes_python_executables_from_the_config():
 def test_every_task_runs_the_same_bootstrap_and_differs_by_its_role():
     spec = _build(_app_config(runtime_python_version="3.11"))
     jm, tm = spec["tasks"][JOBMANAGER_TASK], spec["tasks"][TASKMANAGER_TASK]
-    assert jm["command"] == tm["command"] == bootstrap_script()
+    # the job command file next to the flyt layer, among the operation's files
+    assert jm["command"] == tm["command"] == "bash flyt-bootstrap-1.0.sh"
     assert jm["command"] == _minicluster_spec(FlytConfig(service_name="other"))["tasks"][MINICLUSTER_TASK]["command"]
     assert (jm["environment"]["FLYT_ROLE"], tm["environment"]["FLYT_ROLE"]) == ("jobmanager", "taskmanager")
     assert {k: v for k, v in jm["environment"].items() if k != "FLYT_ROLE"} == {
@@ -258,7 +262,7 @@ def test_every_task_runs_the_same_bootstrap_and_differs_by_its_role():
     }
     # a pre-built base runs PYTHON_BIN of extra_environment, else the system Python of the profile's version
     assert jm["environment"]["FLYT_PYTHON_VERSION"] == "3.11"
-    assert 'export PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python${FLYT_PYTHON_VERSION:-3}}"' in jm["command"]
+    assert 'export PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python${FLYT_PYTHON_VERSION:-3}}"' in bootstrap_script()
     assert "FLYT_SQUASHFS_LAYERS" not in jm["environment"]  # mounted layers: nothing to unpack
     assert json.loads(jm["environment"]["FLYT_JOB"]) == {
         "command": "pipeline.py --x 1",
@@ -320,6 +324,7 @@ def test_rendered_run_scripts_are_valid_bash(mode, tmp_path):
             config=cfg,
             operation_params=_op(),
             secure_vault={},
+            bootstrap_path="//home/flyt/flyt-bootstrap-1.0.sh",
             cluster=resolve_flink_cluster(cfg),
         ).build()
     for name, task in spec["tasks"].items():

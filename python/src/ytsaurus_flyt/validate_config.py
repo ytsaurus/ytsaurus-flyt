@@ -19,6 +19,7 @@ from ytsaurus_flyt.container_runtime import get_container_runtime_command
 from ytsaurus_flyt.flink_conf import flink_config_warnings, user_flink_config
 from ytsaurus_flyt.layer_builder import (
     base_layer_path,
+    flyt_bootstrap_path,
     flyt_is_under_development,
     flyt_layer_path,
     user_deps_layer_is_current,
@@ -97,16 +98,18 @@ def validate_flyt_config(
     rows.extend(flink_rows)
 
     base_rows: List[_Row] = []
+    flyt_dir = config.squashfs_layer_dirs.get("flyt", "")
+    flyt_dir_row: _Row = ("squashfs_layer_dirs.flyt", bool(flyt_dir), flyt_dir or LAYER_CONFIG_FLYT_DIR_MSG)
     if config.pre_built_layer_paths:
         rows.append(("base layer", True, f"pre-built, mounted by YT: {config.pre_built_layer_paths}"))
+        rows.append(flyt_dir_row)
     else:
         base_dir = config.squashfs_layer_dirs.get("base", "")
-        flyt_dir = config.squashfs_layer_dirs.get("flyt", "")
         flink_version = (config.flink_version or "").strip()
         rv = (config.runtime_python_version or "").strip()
         base_rows = [
             ("squashfs_layer_dirs.base", bool(base_dir), base_dir or LAYER_CONFIG_BASE_DIR_MSG),
-            ("squashfs_layer_dirs.flyt", bool(flyt_dir), flyt_dir or LAYER_CONFIG_FLYT_DIR_MSG),
+            flyt_dir_row,
             ("flink_version", bool(flink_version), flink_version or LAYER_CONFIG_FLINK_VERSION_MSG),
             ("runtime_python_version", bool(rv), rv or LAYER_CONFIG_RUNTIME_VERSION_MSG),
         ]
@@ -132,9 +135,14 @@ def validate_flyt_config(
                 if flyt_is_under_development():
                     rows.append(("flyt layer", True, f"{path}, uploaded on every run (flyt under development)"))
                 else:
-                    on_cluster = bool(yt_client.exists(path))
+                    # the job command lies next to the layer and a run needs both
+                    missing = [p for p in (path, flyt_bootstrap_path(config)) if not yt_client.exists(p)]
                     rows.append(
-                        ("flyt layer", on_cluster, path if on_cluster else f"{path} is missing: flyt build-layer flyt")
+                        (
+                            "flyt layer",
+                            not missing,
+                            f"{missing[0]} is missing: flyt build-layer flyt" if missing else path,
+                        )
                     )
             if config.user_deps and (config.pre_built_layer_paths or all(row[1] for row in base_rows)):
                 path = config.user_deps["layer_path"]

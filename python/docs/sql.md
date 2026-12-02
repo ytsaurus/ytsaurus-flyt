@@ -79,5 +79,4 @@ that start with `FLYT_SQL`.
 
 ## Layers
 
-The runner and `sqlparse` come with the `flyt` layer. A job that runs on pre-built layers alone needs flyt's
-package and `sqlparse` in one of them.
+The runner and `sqlparse` come with the `flyt` layer.

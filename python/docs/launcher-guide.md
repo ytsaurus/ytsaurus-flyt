@@ -33,8 +33,7 @@ The service field `version` (1 today) is there for incompatible changes of the d
 ## What the jobs require
 
 - `command` of every task: `bash flyt-bootstrap-<flyt_version>.sh`, with that file in `file_paths`. The file is a
-  copy of flyt's `run_scripts/bootstrap.sh`; flyt itself puts the text of that script into `command` instead of
-  shipping the file.
+  copy of flyt's `run_scripts/bootstrap.sh`, and `flyt run` starts its jobs the same way.
 - The layers, from the bottom: base, flyt.
   - Without `pre_built_layer_paths`: the layer files and `flyt_unsquashfs` in `file_paths`, and the file names of
     the layers (not of the helper) in `FLYT_SQUASHFS_LAYERS`, space-separated, in that order.

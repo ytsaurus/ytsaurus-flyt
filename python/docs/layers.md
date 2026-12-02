@@ -5,7 +5,7 @@ The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build
 | Layer | File | Holds |
 |---|---|---|
 | `base` | `base-v1-flink-<flink_version>-py<runtime_python_version>.squashfs` | a CPython of `runtime_python_version`, a JRE and PyFlink of `flink_version`: the jobs use neither Python nor Java of the exec nodes |
-| `flyt` | `flyt-<flyt version>.squashfs` | flyt's own package, the code flyt runs inside the jobs, and the packages that code needs (`PyYAML`, `sqlparse`). Next to it `flyt build-layer flyt` uploads `flyt-bootstrap-<flyt version>.sh`, the command of the jobs for [launchers without flyt](launcher-guide.md) |
+| `flyt` | `flyt-<flyt version>.squashfs` | flyt's own package, the code flyt runs inside the jobs, and the packages that code needs (`PyYAML`, `sqlparse`). Next to it `flyt build-layer flyt` uploads `flyt-bootstrap-<flyt version>.sh`, the command of every job |
 | `user_deps` | `user_deps.layer_path` | the Python packages of `user_deps.runtime_python_packages` |
 
 A released flyt needs its `flyt` layer built once per version. A flyt under development (a `.dev` version or an editable install) uploads the layer again on every `flyt run`, so the jobs always get the code of the working copy.
@@ -31,7 +31,7 @@ flyt ships the layers as operation files and the job unpacks them in its sandbox
 
 ## Pre-built layers
 
-A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of `squashfs_layer_dirs.base`. YT then mounts them as the job's root filesystem (`layer_paths`, exec nodes with the Porto job environment), with `user_deps` and the `flyt` layer on top when they are set; without the `flyt` directory the pre-built layers must hold the same flyt as the client. The list goes to YT as it is, after flyt's own layers. Such layers must bring what flyt's base layer does: a Python that imports PyFlink (or a `/python-runtime` directory with it), Flink's distribution (inside PyFlink or at `/flink`) and `bash`; `.py` jobs also need `unzip`.
+A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of `squashfs_layer_dirs.base`. YT then mounts them as the job's root filesystem (`layer_paths`, exec nodes with the Porto job environment), with `user_deps` (when set) and the `flyt` layer on top: `squashfs_layer_dirs.flyt` is required with pre-built layers as well. The list goes to YT as it is, after flyt's own layers. Such layers must bring what flyt's base layer does: a Python that imports PyFlink (or a `/python-runtime` directory with it), Flink's distribution (inside PyFlink or at `/flink`) and `bash`; `.py` jobs also need `unzip`.
 
 ```yaml
 pre_built_layer_paths:

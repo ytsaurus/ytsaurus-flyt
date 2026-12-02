@@ -21,7 +21,6 @@ from ytsaurus_flyt.run_script import (
     JOBMANAGER_TASK,
     TASKMANAGER_TASK,
     _split_job_command_tokens_posix,
-    bootstrap_script,
 )
 from ytsaurus_flyt.yt_client import proxy_url_from_client
 
@@ -119,6 +118,7 @@ def build_vanilla_operation_spec(
     cluster: FlinkCluster,
     yt_client: Optional[YtClient] = None,
     unpack_squashfs_layers: Sequence[str] = (),
+    bootstrap_path: str,
 ) -> VanillaSpecBuilder:
     """Build a Vanilla operation spec to launch a Flink job.
 
@@ -129,7 +129,8 @@ def build_vanilla_operation_spec(
     :class:`~ytsaurus_flyt.application.ApplicationCluster` yields a gang ``jobmanager`` task and a ``taskmanager``
     task; ``yt_client`` is then required: its proxy (or ``config.job_yt_proxy``) is what the TaskManagers query to
     discover the JobManager. ``unpack_squashfs_layers`` are the layers among ``file_paths`` that the jobs unpack
-    in the sandbox, bottom layer first.
+    in the sandbox, bottom layer first. ``bootstrap_path`` is the job command among ``file_paths``: the file
+    next to the flyt layer.
     """
     service_name = config.service_name or _extract_service_name(job_command)
     is_application = isinstance(cluster, ApplicationCluster)
@@ -164,7 +165,7 @@ def build_vanilla_operation_spec(
         "file_paths": operation_params.file_paths,
         "environment": environment,
     }
-    command = bootstrap_script()
+    command = f"bash {posixpath.basename(bootstrap_path)}"
     if operation_params.layer_paths:
         common_task_spec["layer_paths"] = operation_params.layer_paths
 

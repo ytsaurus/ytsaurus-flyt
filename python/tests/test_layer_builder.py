@@ -80,6 +80,10 @@ def test_released_layers_of_a_run_must_be_on_the_cluster(monkeypatch):
     yt.exists.return_value = False
     with pytest.raises(LayerNotFoundError, match="flyt build-layer"):
         squashfs_layer_paths(yt, cfg)
+    # the job command of the flyt layer is checked with it
+    yt.exists.side_effect = lambda path: path.endswith(".squashfs")
+    with pytest.raises(LayerNotFoundError, match="flyt-bootstrap-"):
+        squashfs_layer_paths(yt, cfg)
 
 
 def test_a_flyt_under_development_uploads_its_layer_on_every_run(monkeypatch):
@@ -94,9 +98,8 @@ def test_a_flyt_under_development_uploads_its_layer_on_every_run(monkeypatch):
     assert uploads == [True, True]
 
 
-def test_pre_built_base_takes_the_flyt_layer_only_when_its_directory_is_set(monkeypatch):
+def test_pre_built_base_takes_the_flyt_layer(monkeypatch):
     monkeypatch.setattr(layer_builder, "flyt_is_under_development", lambda: False)
-    assert squashfs_layer_paths(MagicMock(), FlytConfig(pre_built_layer_paths=["//porto/base"])) == []
     cfg = FlytConfig(pre_built_layer_paths=["//porto/base"], squashfs_layer_dirs={"flyt": "//home/flyt/layers/flyt"})
     assert squashfs_layer_paths(MagicMock(), cfg) == [flyt_layer_path(cfg)]
 

@@ -82,8 +82,8 @@ def flyt_layer_path(config: FlytConfig) -> str:
 
 
 def flyt_bootstrap_path(config: FlytConfig) -> str:
-    """Cypress path of this flyt's job command (``run_scripts/bootstrap.sh``), next to its layer: launchers
-    without a flyt of their own ship it as a file and run it."""
+    """Cypress path of this flyt's job command (``run_scripts/bootstrap.sh``), next to its layer: an operation
+    ships it as a file and runs it."""
     return f"{config.squashfs_layer_dirs['flyt']}/flyt-bootstrap-{ytsaurus_flyt.__version__}.sh"
 
 
@@ -525,13 +525,12 @@ def squashfs_layer_paths(yt_client: YtClient, config: FlytConfig) -> List[str]:
                 "over another base than the profile's. Build it with `flyt build-layer user_deps`."
             )
         layers.append(config.user_deps["layer_path"])
-    if config.squashfs_layer_dirs.get("flyt"):
-        layers.append(flyt_layer_path(config))
-        if flyt_is_under_development():
-            ensure_flyt_layer(yt_client, config, force_rebuild=True)
-        else:
-            must_exist.append(layers[-1])
+    layers.append(flyt_layer_path(config))
+    if flyt_is_under_development():
+        ensure_flyt_layer(yt_client, config, force_rebuild=True)
+    else:
+        must_exist += [layers[-1], flyt_bootstrap_path(config)]
     for path in must_exist:
         if not yt_client.exists(path):
-            raise LayerNotFoundError(f"SquashFS layer {path} is not on the cluster. Build it with `flyt build-layer`.")
+            raise LayerNotFoundError(f"{path} is not on the cluster. Build the layers with `flyt build-layer`.")
     return layers
