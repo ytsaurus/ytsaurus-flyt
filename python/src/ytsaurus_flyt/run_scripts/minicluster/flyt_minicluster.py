@@ -4,7 +4,7 @@ PyFlink's local execution environment ignores ``$FLINK_CONF_DIR/config.yaml``, s
 context environment with that configuration before the script runs, the way ``flink run`` and the
 application-mode ``PythonDriver`` do. Options the script sets in code still win, as in application mode.
 
-Usage: ``python flyt_minicluster.py <conf_dir> <script.py> [args...]``.
+Usage: ``python -m ytsaurus_flyt.run_scripts.minicluster.flyt_minicluster <conf_dir> <script.py> [args...]``.
 """
 
 import runpy
@@ -30,7 +30,7 @@ def install_context_environment(conf_dir):
 
 def main(argv):
     if len(argv) < 2:
-        raise SystemExit("usage: flyt_minicluster.py <conf_dir> <script.py> [args...]")
+        raise SystemExit("usage: flyt_minicluster <conf_dir> <script.py> [args...]")
     conf_dir, script = argv[0], argv[1]
     install_context_environment(conf_dir)
     sys.argv = [script] + list(argv[2:])

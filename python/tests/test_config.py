@@ -109,7 +109,9 @@ squashfs_compression: zstd
         assert config.squashfs_compression == "zstd"
 
 
-BASE = dict(squashfs_layer_dirs={"base": "//home/flyt/layers/base"}, flink_version="1.20.1")
+BASE = dict(
+    squashfs_layer_dirs={"base": "//home/flyt/layers/base", "flyt": "//home/flyt/layers/flyt"}, flink_version="1.20.1"
+)
 
 
 def test_require_layer_config_ok():
@@ -120,6 +122,13 @@ def test_require_layer_config_ok():
 def test_require_layer_config_missing_base_dir():
     with pytest.raises(ValueError, match="squashfs_layer_dirs.base"):
         require_layer_config(FlytConfig(flink_version="1.20.1", runtime_python_version="3.10"))
+
+
+def test_require_layer_config_missing_flyt_dir():
+    with pytest.raises(ValueError, match="squashfs_layer_dirs.flyt"):
+        require_layer_config(
+            FlytConfig(squashfs_layer_dirs={"base": "//b"}, flink_version="1.20.1", runtime_python_version="3.10")
+        )
 
 
 def test_require_layer_config_missing_flink_version():

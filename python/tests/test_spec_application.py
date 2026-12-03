@@ -86,8 +86,9 @@ def test_application_run_scripts_launch_standalone_job_and_taskmanager():
         assert "application/01_cluster_common.sh" in cmd
         assert "common/04_prepare_service.sh" in cmd
         assert "minicluster/run.sh" not in cmd
-        assert "FLYT_JOB_HELPER_EOF" in cmd
-        assert "def cmd_wait_jobmanager" in cmd
+        # the in-job helper comes from flyt's package (the flyt layer), not from the command
+        assert 'FLYT_HELPER=("$PYTHON_BIN" -m ytsaurus_flyt.run_scripts.application.flyt_job_helper)' in cmd
+        assert "def cmd_wait_jobmanager" not in cmd
         # cluster options live in config.yaml, written by application/01_cluster_common.sh before the role script
         assert "FLYT_FLINK_CONF_EOF" in cmd
         assert "jobmanager.rpc.port: '27051'" in cmd
@@ -255,8 +256,7 @@ def test_minicluster_job_runs_the_script_with_the_flink_config_as_its_context():
     assert cmd.index("common/06_write_flink_conf.sh") < cmd.index("minicluster/run.sh")
     assert "pipeline.name: wc" in cmd
     assert "rest.port: '27050'" in cmd
-    assert "StreamContextEnvironment.setAsContext" in cmd
-    assert '"$PYTHON_BIN" "$ROOT_DIR/flyt_minicluster.py" "$FLINK_CONF_DIR" "$@" 1>&2' in cmd
+    assert '"$PYTHON_BIN" -m ytsaurus_flyt.run_scripts.minicluster.flyt_minicluster "$FLINK_CONF_DIR" "$@" 1>&2' in cmd
     assert 'announce_web_ui "$SLOT_IP"' in cmd
     assert "annotations" not in spec
 

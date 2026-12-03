@@ -20,7 +20,7 @@ The example below is in this repository: clone it and run the commands from its 
 ```bash
 export YT_TOKEN=...
 flyt profile add kind-dev --proxy http://localhost:50005
-flyt build-layer base
+flyt build-layer base flyt
 flyt run examples/simple_wordcount/pipeline.py
 ```
 
@@ -50,6 +50,7 @@ flink_version: "1.20.1"
 runtime_python_version: "3.10"
 squashfs_layer_dirs:
   base: //sys/flink/layers/base
+  flyt: //sys/flink/layers/flyt
 # application mode: a JobManager plus TaskManager YT jobs (default: minicluster, one YT job)
 cluster_mode: application
 flink_config_override:
@@ -60,7 +61,7 @@ flink_config_override:
 
 ## Layers
 
-The jobs get their runtime from a SquashFS layer on Cypress: `flyt build-layer base` builds the base layer with CPython, a JRE and PyFlink, and `flyt run` only references it. A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of the base layer. `flyt build-layer` needs Docker or Podman and network access. File names, how the layers reach the jobs, Python and Java of the jobs and pre-built layers are described in [docs/layers.md](docs/layers.md).
+The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build-layer <names>`: `base` (CPython, a JRE and PyFlink) and `flyt` (the code flyt runs inside the jobs). `flyt run` only references them. A cluster with its own runtime layers lists them in `pre_built_layer_paths` instead of the base layer. `flyt build-layer` needs Docker or Podman and network access. File names, how the layers reach the jobs, Python and Java of the jobs and pre-built layers are described in [docs/layers.md](docs/layers.md).
 
 ## Cluster modes
 
@@ -80,7 +81,7 @@ Conceptually, application mode is a standalone Flink cluster on Kubernetes in ap
 | Command | Description |
 |---------|-------------|
 | `flyt run <script>` | Build wheel, submit [Vanilla](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/vanilla) job |
-| `flyt build-layer base` | Build the base SquashFS layer of the active profile and upload it ([docs/layers.md](docs/layers.md)); `--force` rebuilds an existing one |
+| `flyt build-layer <names>` | Build SquashFS layers of the active profile (`base`, `flyt`) and upload them ([docs/layers.md](docs/layers.md)); `--force` rebuilds existing ones |
 | `flyt profile add`, `import`, `select`, `update`, `remove`, `list`, `show` | Manage the local profiles |
 | `flyt validate` | Check the profile, the layers on the cluster and the local tools |
 | `flyt jobshell` | Interactive shell into a running job |
