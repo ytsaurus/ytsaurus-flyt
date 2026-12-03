@@ -13,7 +13,7 @@ from ytsaurus_flyt.credentials import get_secure_credentials
 from ytsaurus_flyt.flink_conf import FLINK_REST_PORT
 from ytsaurus_flyt.flink_lib_jars import resolve_flink_lib_jars
 from ytsaurus_flyt.jobshell_resolve import operation_title_for_profile
-from ytsaurus_flyt.layer_builder import squashfs_layer_paths, unsquashfs_tool_path
+from ytsaurus_flyt.layer_builder import flyt_bootstrap_path, squashfs_layer_paths, unsquashfs_tool_path
 from ytsaurus_flyt.models import OperationParams
 from ytsaurus_flyt.spec import FlinkCluster, build_vanilla_operation_spec, max_failed_job_count, resolve_flink_cluster
 from ytsaurus_flyt.wheel_utils import dedupe_file_paths_by_basename, upload_service_wheel
@@ -120,6 +120,9 @@ def launch_vanilla_job(
             unsquashfs_tool = unsquashfs_tool_path(config)
             if yt_client.exists(unsquashfs_tool):
                 operation_params.file_paths.append(unsquashfs_tool)
+        # the job command lies next to the flyt layer
+        bootstrap_path = flyt_bootstrap_path(config)
+        operation_params.file_paths.append(bootstrap_path)
         operation_params.file_paths.extend(all_flink_lib_jar_yt_paths)
 
         if wheel_remote_path:
@@ -134,6 +137,7 @@ def launch_vanilla_job(
             secure_vault=secure_vault,
             yt_client=yt_client,
             unpack_squashfs_layers=[] if config.pre_built_layer_paths else squashfs_layers,
+            bootstrap_path=bootstrap_path,
             cluster=cluster,
         )
 

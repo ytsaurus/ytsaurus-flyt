@@ -77,3 +77,19 @@ def test_validate_reports_a_user_deps_layer_that_does_not_match_the_profile():
     )
     ((ok, msg),) = _named(validate_flyt_config(cfg, proxy="http://x", yt_client=yt), "user_deps layer")
     assert ok is False and "flyt build-layer user_deps" in msg
+
+
+def test_validate_checks_the_flyt_layer_with_its_job_command(monkeypatch):
+    monkeypatch.setattr("ytsaurus_flyt.validate_config.flyt_is_under_development", lambda: False)
+    cfg = FlytConfig(pre_built_layer_paths=["//porto/base"], squashfs_layer_dirs={"flyt": "//home/flyt"})
+    yt = MagicMock()
+    yt.exists.return_value = True
+    ((ok, msg),) = _named(validate_flyt_config(cfg, proxy="http://x", yt_client=yt), "flyt layer")
+    assert ok is True and msg.endswith(".squashfs")
+    # a layer without the job command next to it cannot run
+    yt.exists.side_effect = lambda path: not path.endswith(".sh")
+    ((ok, msg),) = _named(validate_flyt_config(cfg, proxy="http://x", yt_client=yt), "flyt layer")
+    assert ok is False and "flyt-bootstrap-" in msg and "flyt build-layer flyt" in msg
+    # the directory is required with a pre-built base as well
+    rows = validate_flyt_config(FlytConfig(pre_built_layer_paths=["//porto/base"]))
+    assert _named(rows, "squashfs_layer_dirs.flyt") == [(False, "squashfs_layer_dirs.flyt is required")]

@@ -8,6 +8,7 @@ import pytest
 from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.flink_conf import FlinkConfigError
 from ytsaurus_flyt.launcher import launch_vanilla_job
+from ytsaurus_flyt.layer_builder import flyt_bootstrap_path
 
 
 @pytest.fixture
@@ -62,10 +63,13 @@ def test_launch_passes_the_cluster_and_the_client_to_the_spec(monkeypatch):
         service_name="svc",
         cluster_mode="application",
         flink_config_override={"flyt.taskmanager.cpu.cores": "4"},
-        squashfs_layer_dirs={"base": "//home/layers"},
+        squashfs_layer_dirs={"base": "//home/layers", "flyt": "//home/flyt"},
     )
     with pytest.raises(RuntimeError, match="stop here"):
         launch_vanilla_job(cfg, client, "pipeline.py", "pool", wheel_path="w.whl")
+    # the job command is the file next to the flyt layer
+    assert captured["bootstrap_path"] == flyt_bootstrap_path(cfg)
+    assert captured["bootstrap_path"] in captured["operation_params"].file_paths
     # the cluster is resolved once, before anything is built; the client resolves the jobs' proxy
     assert captured["cluster"].resources.taskmanager_size.cpu == 4
     assert captured["yt_client"] is client
@@ -96,10 +100,15 @@ def test_launch_without_a_service_wheel_uses_only_layers_and_operation_files(mon
     monkeypatch.setattr(launcher_module, "resolve_flink_lib_jars", lambda *a, **k: MagicMock(yt_paths=[]))
     monkeypatch.setattr(launcher_module, "squashfs_layer_paths", lambda *a, **k: [])
     monkeypatch.setattr(launcher_module, "build_vanilla_operation_spec", fake_build)
-    cfg = FlytConfig(service_name="svc", extra_file_paths=["//tmp/s/script.sql"], pre_built_layer_paths=["//porto"])
+    cfg = FlytConfig(
+        service_name="svc",
+        extra_file_paths=["//tmp/s/script.sql"],
+        pre_built_layer_paths=["//porto"],
+        squashfs_layer_dirs={"flyt": "//home/flyt"},
+    )
     with pytest.raises(RuntimeError, match="stop here"):
         launch_vanilla_job(cfg, MagicMock(), "-m ytsaurus_flyt.sql_runner ../script.sql", "pool")
-    assert captured["operation_params"].file_paths == ["//tmp/s/script.sql"]
+    assert captured["operation_params"].file_paths == ["//tmp/s/script.sql", flyt_bootstrap_path(cfg)]
 
 
 def test_pre_built_base_mounts_the_squashfs_layers_over_it(monkeypatch):
@@ -117,7 +126,11 @@ def test_pre_built_base_mounts_the_squashfs_layers_over_it(monkeypatch):
     monkeypatch.setattr(launcher_module, "resolve_flink_lib_jars", lambda *a, **k: MagicMock(yt_paths=[]))
     monkeypatch.setattr(launcher_module, "squashfs_layer_paths", lambda *a, **k: ["//deps.squashfs", "//flyt.squashfs"])
     monkeypatch.setattr(launcher_module, "build_vanilla_operation_spec", fake_build)
-    cfg = FlytConfig(service_name="svc", pre_built_layer_paths=["//porto/pyflink", "//porto/os"])
+    cfg = FlytConfig(
+        service_name="svc",
+        pre_built_layer_paths=["//porto/pyflink", "//porto/os"],
+        squashfs_layer_dirs={"flyt": "//home/flyt"},
+    )
     with pytest.raises(RuntimeError, match="stop here"):
         launch_vanilla_job(cfg, MagicMock(), "pipeline.py", "pool", wheel_path="w.whl")
     # YT mounts everything: the top layer first, nothing is unpacked
@@ -128,7 +141,7 @@ def test_pre_built_base_mounts_the_squashfs_layers_over_it(monkeypatch):
         "//porto/os",
     ]
     assert captured["unpack_squashfs_layers"] == []
-    assert captured["operation_params"].file_paths == ["//tmp/w.whl"]
+    assert captured["operation_params"].file_paths == [flyt_bootstrap_path(cfg), "//tmp/w.whl"]
 
 
 def test_launch_reports_an_invalid_flink_configuration_before_building(monkeypatch):
