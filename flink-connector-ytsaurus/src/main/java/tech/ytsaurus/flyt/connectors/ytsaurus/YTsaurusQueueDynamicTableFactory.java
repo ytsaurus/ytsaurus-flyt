@@ -2,6 +2,7 @@ package tech.ytsaurus.flyt.connectors.ytsaurus;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import javax.annotation.Nullable;
@@ -11,6 +12,7 @@ import org.apache.flink.api.common.serialization.SerializationSchema;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.table.api.ValidationException;
+import org.apache.flink.table.catalog.TableDistribution;
 import org.apache.flink.table.connector.ChangelogMode;
 import org.apache.flink.table.connector.format.DecodingFormat;
 import org.apache.flink.table.connector.format.EncodingFormat;
@@ -23,6 +25,7 @@ import org.apache.flink.table.factories.DynamicTableSourceFactory;
 import org.apache.flink.table.factories.FactoryUtil;
 import org.apache.flink.table.factories.SerializationFormatFactory;
 import org.apache.flink.table.types.logical.LogicalType;
+import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.table.types.logical.TimeType;
 
 import tech.ytsaurus.flyt.connectors.ytsaurus.common.credentials.CredentialsProvider;
@@ -32,6 +35,7 @@ import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.config.YtQueueStart
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueReaderOptions;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.table.YtQueueDynamicTableSource;
 import tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue.YtQueueDynamicTableSink;
+import tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue.YtQueueHashPartitioner;
 import tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue.YtQueueWriteMode;
 import tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue.YtQueueWriterOptions;
 import tech.ytsaurus.flyt.connectors.ytsaurus.utils.YtConfigUtils;
@@ -58,7 +62,6 @@ import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOpti
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.PARTITION_DISCOVERY_INTERVAL;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.POLL_BACKOFF;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.READ_MODE;
-import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.SINK_PARTITION_INDEX;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.SINK_VALUE_COLUMN;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.SPECIFIC_OFFSETS;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.STARTUP_MODE;
@@ -104,7 +107,6 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
             COMMIT_TRANSACTION_PERIOD,
             TRANSACTION_TIMEOUT,
             RETRY_STRATEGY,
-            SINK_PARTITION_INDEX,
             FactoryUtil.SINK_PARALLELISM,
             FactoryUtil.SOURCE_PARALLELISM);
 
@@ -127,6 +129,9 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
         if (SUPPORTED_FORMAT.equals(options.get(FactoryUtil.FORMAT))) {
             validateYsonSinkType(context.getPhysicalRowDataType().getLogicalType());
         }
+        YtQueueHashPartitioner partitioner = createPartitioner(
+                context.getCatalogTable().getDistribution(),
+                (RowType) context.getPhysicalRowDataType().getLogicalType());
         return YtQueueDynamicTableSink.builder()
                 .proxy(options.get(PROXY))
                 .queuePath(options.get(PATH))
@@ -135,7 +140,7 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
                 .physicalRowDataType(context.getPhysicalRowDataType())
                 .writeMode(options.get(WRITE_MODE))
                 .valueColumn(options.getOptional(SINK_VALUE_COLUMN).orElse(DEFAULT_VALUE_COLUMN))
-                .writerOptions(createWriterOptions(options))
+                .writerOptions(createWriterOptions(options, partitioner))
                 .retryStrategy(getRetryStrategy(options))
                 .parallelism(options.getOptional(FactoryUtil.SINK_PARALLELISM).orElse(null))
                 .useTls(options.get(USE_TLS))
@@ -223,7 +228,30 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
         type.getChildren().forEach(YTsaurusQueueDynamicTableFactory::validateYsonSinkType);
     }
 
-    static YtQueueWriterOptions createWriterOptions(ReadableConfig options) {
+    @Nullable
+    static YtQueueHashPartitioner createPartitioner(Optional<TableDistribution> distribution, RowType rowType) {
+        if (distribution.isEmpty()) {
+            return null;
+        }
+        TableDistribution value = distribution.get();
+        if (value.getKind() == TableDistribution.Kind.RANGE) {
+            throw new ValidationException("The 'ytsaurus-queue' sink supports only HASH distribution");
+        }
+        if (value.getBucketKeys().isEmpty()) {
+            throw new ValidationException("The 'ytsaurus-queue' sink requires bucket keys in DISTRIBUTED BY");
+        }
+        try {
+            YtQueueHashPartitioner partitioner =
+                    new YtQueueHashPartitioner(value.getBucketKeys(), value.getBucketCount().orElse(null));
+            partitioner.validate(rowType);
+            return partitioner;
+        } catch (IllegalArgumentException e) {
+            throw new ValidationException("Invalid DISTRIBUTED BY clause for 'ytsaurus-queue'", e);
+        }
+    }
+
+    static YtQueueWriterOptions createWriterOptions(
+            ReadableConfig options, @Nullable YtQueueHashPartitioner partitioner) {
         options.getOptional(FactoryUtil.SINK_PARALLELISM).ifPresent(parallelism -> {
             if (parallelism <= 0) {
                 throw new ValidationException("'sink.parallelism' must be greater than zero");
@@ -245,7 +273,7 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
                     options.getOptional(FLUSH_MODIFICATION_PERIOD).orElse(DEFAULT_FLUSH_MODIFICATION_PERIOD),
                     options.getOptional(COMMIT_TRANSACTION_PERIOD).orElse(DEFAULT_COMMIT_TRANSACTION_PERIOD),
                     options.getOptional(TRANSACTION_TIMEOUT).orElse(DEFAULT_TRANSACTION_TIMEOUT),
-                    options.getOptional(SINK_PARTITION_INDEX).orElse(null));
+                    partitioner);
         } catch (IllegalArgumentException e) {
             throw new ValidationException("Invalid queue writer options", e);
         }

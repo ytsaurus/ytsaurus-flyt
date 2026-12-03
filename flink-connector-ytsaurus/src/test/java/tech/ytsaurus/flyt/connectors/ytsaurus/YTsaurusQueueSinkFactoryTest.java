@@ -2,6 +2,7 @@ package tech.ytsaurus.flyt.connectors.ytsaurus;
 
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.apache.flink.configuration.Configuration;
@@ -13,6 +14,7 @@ import org.apache.flink.table.catalog.Column;
 import org.apache.flink.table.catalog.ObjectIdentifier;
 import org.apache.flink.table.catalog.ResolvedCatalogTable;
 import org.apache.flink.table.catalog.ResolvedSchema;
+import org.apache.flink.table.catalog.TableDistribution;
 import org.apache.flink.table.connector.ChangelogMode;
 import org.apache.flink.table.connector.sink.DynamicTableSink;
 import org.apache.flink.table.connector.sink.SinkV2Provider;
@@ -24,6 +26,7 @@ import org.apache.flink.util.function.SerializableSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -56,7 +59,6 @@ class YTsaurusQueueSinkFactoryTest {
         options.put("flush-modification-period", "250 ms");
         options.put("commit-transaction-period", "2 s");
         options.put("transaction-timeout", "30 s");
-        options.put("sink.partition-index", "2");
         options.put("sink.parallelism", "3");
         DynamicTableSink sink = createSink(options);
 
@@ -70,7 +72,7 @@ class YTsaurusQueueSinkFactoryTest {
             assertThat(current).extracting("writerOptions.flushModificationPeriod").isEqualTo(Duration.ofMillis(250));
             assertThat(current).extracting("writerOptions.commitTransactionPeriod").isEqualTo(Duration.ofSeconds(2));
             assertThat(current).extracting("writerOptions.transactionTimeout").isEqualTo(Duration.ofSeconds(30));
-            assertThat(current).extracting("writerOptions.partitionIndex").isEqualTo(2);
+            assertThat(current).extracting("writerOptions.partitioner").isNull();
             SinkV2Provider provider = (SinkV2Provider) current.getSinkRuntimeProvider(
                     mock(DynamicTableSink.Context.class));
             assertThat(provider.getParallelism()).contains(3);
@@ -153,7 +155,7 @@ class YTsaurusQueueSinkFactoryTest {
             "transaction-timeout, 0 ms",
             "transaction-timeout, 1 ns",
             "transaction-timeout, 999 ms",
-            "sink.partition-index, -1",
+            "sink.partition-index, 0",
             "sink.parallelism, 0",
             "sink.parallelism, -1",
             "retry-strategy, UNKNOWN",
@@ -242,6 +244,33 @@ class YTsaurusQueueSinkFactoryTest {
         assertThat(createSink(options, DataTypes.DECIMAL(12, 2))).isInstanceOf(YtQueueDynamicTableSink.class);
     }
 
+    @ParameterizedTest
+    @EnumSource(value = TableDistribution.Kind.class, names = {"HASH", "UNKNOWN"})
+    void createsHashPartitionerFromDistribution(TableDistribution.Kind kind) {
+        DynamicTableSink sink = createSink(validOptions(), DataTypes.STRING(),
+                TableDistribution.of(kind, 8, List.of("message")));
+
+        assertThat(((YtQueueDynamicTableSink) sink).listAlgorithms())
+                .containsExactlyInAnyOrder(TableDistribution.Kind.HASH, TableDistribution.Kind.UNKNOWN);
+        assertThat(((YtQueueDynamicTableSink) sink).requiresBucketCount()).isFalse();
+        for (DynamicTableSink current : new DynamicTableSink[]{sink, sink.copy()}) {
+            assertThat(current).extracting("writerOptions.partitioner.keyFields").isEqualTo(List.of("message"));
+            assertThat(current).extracting("writerOptions.partitioner.bucketCount").isEqualTo(8);
+        }
+    }
+
+    @Test
+    void rejectsUnsupportedDistributions() {
+        assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
+                TableDistribution.ofRange(List.of("message"), 8)));
+        assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
+                TableDistribution.ofUnknown(8)));
+        assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
+                TableDistribution.ofHash(List.of("missing"), null)));
+        assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.DOUBLE(),
+                TableDistribution.ofHash(List.of("message"), null)));
+    }
+
     private static void assertRetryStrategy(Object sink, int retries, Duration delay) {
         assertThat(sink).extracting("retryStrategy").satisfies(value -> {
             RetryStrategy strategy = (RetryStrategy) ((SerializableSupplier<?>) value).get();
@@ -255,9 +284,14 @@ class YTsaurusQueueSinkFactoryTest {
     }
 
     private static DynamicTableSink createSink(Map<String, String> options, DataType fieldType) {
+        return createSink(options, fieldType, null);
+    }
+
+    private static DynamicTableSink createSink(
+            Map<String, String> options, DataType fieldType, TableDistribution distribution) {
         Schema schema = Schema.newBuilder().column("message", fieldType).build();
         ResolvedCatalogTable table = new ResolvedCatalogTable(
-                CatalogTable.newBuilder().schema(schema).options(options).build(),
+                CatalogTable.newBuilder().schema(schema).options(options).distribution(distribution).build(),
                 ResolvedSchema.of(Column.physical("message", fieldType)));
         return FactoryUtil.createTableSink(
                 null,
