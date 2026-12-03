@@ -8,7 +8,7 @@ From the repo `python/` directory:
 export YT_TOKEN=...
 flyt profile import examples/simple_wordcount/profile.yaml --as simple_wordcount # [--proxy URL] [--pool POOL]
 flyt profile select simple_wordcount
-flyt install
+flyt build-layer base
 flyt run "examples/simple_wordcount/pipeline.py"
 ```
 

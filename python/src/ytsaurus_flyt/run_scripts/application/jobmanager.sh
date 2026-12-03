@@ -25,7 +25,7 @@ if [ "$EXIT_CODE" -ne 0 ]; then
     # A failed gang job: YT restarts the whole cluster with a new incarnation.
     exit "$EXIT_CODE"
 fi
-# The driver finished (bounded sources, cancel or stop from the Web UI). Completing the operation ends
+# The driver finished (bounded sources, or a cancel or stop through the REST API). Completing the operation ends
 # the TaskManagers at once; if YT refuses, they exit 0 on their own once they see this job completed.
 # Never fail here: a failed JobManager job would re-run the finished pipeline through a gang restart.
 "${{FLYT_HELPER[@]}}" complete-operation --operation-id "$YT_OPERATION_ID" 1>&2 \

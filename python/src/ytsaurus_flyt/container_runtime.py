@@ -6,6 +6,9 @@ import shutil
 import subprocess
 from typing import List, Sequence
 
+# Exec nodes are x86_64: what a layer holds is built for them, whatever the build machine is.
+LAYER_PLATFORM = "linux/amd64"
+
 
 def get_container_runtime_command() -> List[str]:
     """Return ``[podman|docker]`` (podman wins if both exist)."""
@@ -14,10 +17,7 @@ def get_container_runtime_command() -> List[str]:
         if candidate:
             return [candidate]
 
-    raise RuntimeError(
-        "Could not find podman or docker. Install one of them for "
-        "runtime_python_version / SquashFS layer builds that use containerized pip."
-    )
+    raise RuntimeError("Could not find podman or docker. Install one of them: flyt builds the layers in containers.")
 
 
 def python_slim_image(python_major_minor: str) -> str:

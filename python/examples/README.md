@@ -2,7 +2,7 @@
 
 See [../README.md](../README.md) for install and `flyt` commands.
 
-Example profiles default to `squashfs_layer_delivery: sandbox_unpack` so they work locally and on Kind without extra setup. For production clusters, switch to `layer_paths` (see [../README.md](../README.md#profiles)).
+Example profiles build flyt's own base layer, which the jobs unpack in the sandbox, so they work on Kind without extra setup. Clusters with their own runtime layers use `pre_built_layer_paths` (see [../README.md](../README.md#layers)).
 
 | Path | Notes |
 |------|-------|

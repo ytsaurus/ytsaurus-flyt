@@ -6,5 +6,9 @@ rm -f "$FLINK_CONF_DIR/flink-conf.yaml"
 cat > "$FLINK_CONF_DIR/config.yaml" <<'FLYT_FLINK_CONF_EOF'
 {flink_conf_yaml}
 FLYT_FLINK_CONF_EOF
+# The interpreter's path is known only here: a bundled CPython lives in the sandbox.
+for _key in python.executable python.client.executable; do
+    grep -q "^$_key:" "$FLINK_CONF_DIR/config.yaml" || echo "$_key: $PYTHON_BIN" >> "$FLINK_CONF_DIR/config.yaml"
+done
 echo "Flink configuration ($FLINK_CONF_DIR/config.yaml):" 1>&2
 cat "$FLINK_CONF_DIR/config.yaml" 1>&2

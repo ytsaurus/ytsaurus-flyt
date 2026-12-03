@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -11,17 +10,19 @@ import yaml
 
 from ytsaurus_flyt.config import FlytConfig
 
-PROFILE_META_KEYS = frozenset({"proxy", "pool", "cypress_base_path"})
+PROFILE_META_KEYS = frozenset({"proxy", "pool"})
 
-
-def default_cypress_base_path(profile_name: str) -> str:
-    """Default Cypress prefix for a new profile (per-cluster layout).
-
-    Uses ``//home/flyt/clusters/<name>`` so team-wide assets can live under
-    ``//home/flyt/libraries/`` (e.g. ``flink-connector-ytsaurus.jar``) without
-    colliding with per-cluster cache paths.
-    """
-    return f"//home/flyt/clusters/{profile_name.strip()}"
+# Fields flyt no longer reads, with what replaces them; a profile that still has one is rejected.
+REMOVED_PROFILE_KEYS = {
+    "runtime_python_packages": "the base layer holds PyFlink only: set flink_version",
+    "cypress_base_path": "set wheel_cache_prefix to use --cache-wheel",
+    "squashfs_layer_cache_prefix": "set squashfs_layer_dirs.base",
+    "squashfs_tools_cache_prefix": "the unsquashfs helper lies next to the base layer in squashfs_layer_dirs.base",
+    "squashfs_layer_delivery": "layers are unpacked in the sandbox, or mounted with pre_built_layer_paths",
+    "python_bin": "the base layer bundles CPython; with a pre-built base set PYTHON_BIN in extra_environment",
+    "java_home": "the base layer bundles a JRE; for another Java set JAVA_HOME in extra_environment",
+    "embed_squashfs_layer_jar_basenames": "list the JARs in runtime_jar_basenames",
+}
 
 
 def get_config_dir() -> Path:
@@ -98,7 +99,7 @@ def save_profile_dict(name: str, data: Dict[str, Any]) -> None:
 
 
 def split_profile_meta(data: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Split profile YAML into meta (proxy, pool, cypress_base_path) and Flyt fields."""
+    """Split profile YAML into meta (proxy, pool) and Flyt fields."""
     meta: Dict[str, Any] = {}
     flyt: Dict[str, Any] = {}
     for k, v in data.items():
@@ -109,65 +110,18 @@ def split_profile_meta(data: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, 
     return meta, flyt
 
 
-def apply_cypress_base_path(cfg: FlytConfig, cypress_base_path: str) -> FlytConfig:
-    """Derive squashfs cache prefixes from cypress_base_path when not set."""
-    base = (cypress_base_path or "").strip().rstrip("/")
-    if not base:
-        return cfg
-    layers = (cfg.squashfs_layer_cache_prefix or "").strip()
-    tools = (cfg.squashfs_tools_cache_prefix or "").strip()
-    if not layers:
-        cfg = replace(cfg, squashfs_layer_cache_prefix=f"{base}/layers")
-    if not tools:
-        cfg = replace(cfg, squashfs_tools_cache_prefix=f"{base}/tools")
-    wheels = (cfg.wheel_cache_prefix or "").strip()
-    if not wheels:
-        cfg = replace(cfg, wheel_cache_prefix=f"{base}/wheels")
-    return cfg
-
-
 def dict_to_flyt_config(data: Dict[str, Any]) -> FlytConfig:
     """Build FlytConfig from a dict (only known fields)."""
+    removed = [f"{k}: {hint}" for k, hint in REMOVED_PROFILE_KEYS.items() if k in data]
+    if removed:
+        raise ValueError("The profile has fields flyt no longer reads. " + "; ".join(removed))
     return FlytConfig(**{k: v for k, v in data.items() if k in FlytConfig.__dataclass_fields__})
 
 
 def profile_dict_to_flyt_config(data: Dict[str, Any]) -> FlytConfig:
-    """Full profile YAML dict to FlytConfig (meta keys stripped, cypress_base_path applied)."""
-    meta, flyt = split_profile_meta(data)
-    cfg = dict_to_flyt_config(flyt)
-    cbp = meta.get("cypress_base_path")
-    if isinstance(cbp, str) and cbp.strip():
-        cfg = apply_cypress_base_path(cfg, cbp)
-    return cfg
-
-
-def _is_empty_value(v: Any) -> bool:
-    if v is None:
-        return True
-    if isinstance(v, str) and not v.strip():
-        return True
-    if isinstance(v, (list, dict)) and len(v) == 0:
-        return True
-    return False
-
-
-def merge_yaml_dict(base: Dict[str, Any], overlay: Dict[str, Any]) -> Dict[str, Any]:
-    """Overlay wins for non-empty values."""
-    out = dict(base)
-    for k, v in overlay.items():
-        if not _is_empty_value(v):
-            out[k] = v
-    return out
-
-
-def merge_flyt_config(base: FlytConfig, *overlays: FlytConfig) -> FlytConfig:
-    """Later overlays override earlier when values are non-empty."""
-    d = asdict(base)
-    for ov in overlays:
-        for k, v in asdict(ov).items():
-            if not _is_empty_value(v):
-                d[k] = v
-    return FlytConfig(**d)
+    """Full profile YAML dict to FlytConfig (meta keys stripped)."""
+    _, flyt = split_profile_meta(data)
+    return dict_to_flyt_config(flyt)
 
 
 def resolve_connection_from_profile(
