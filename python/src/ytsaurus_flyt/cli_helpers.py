@@ -86,6 +86,12 @@ def job_command_relative_to_project(job_command: str, project_dir: str) -> str:
     return " ".join(parts)
 
 
+def resolve_proxy(profile_proxy: Optional[str], cli_proxy: Optional[str]) -> str:
+    """The proxy alone, by the same precedence; empty when none is configured."""
+    env_proxy = (os.environ.get("FLYT_PROXY") or os.environ.get("YT_PROXY") or "").strip()
+    return (cli_proxy or "").strip() or env_proxy or (profile_proxy or "").strip()
+
+
 def resolve_proxy_pool(
     profile_proxy: Optional[str],
     profile_pool: Optional[str],
@@ -93,9 +99,8 @@ def resolve_proxy_pool(
     cli_pool: Optional[str],
 ) -> Tuple[str, str]:
     """Merge CLI, env (FLYT_* / YT_*), then profile. CLI wins, then env overrides profile."""
-    env_proxy = (os.environ.get("FLYT_PROXY") or os.environ.get("YT_PROXY") or "").strip()
     env_pool = (os.environ.get("FLYT_POOL") or os.environ.get("YT_POOL") or "").strip()
-    proxy = (cli_proxy or "").strip() or env_proxy or (profile_proxy or "").strip()
+    proxy = resolve_proxy(profile_proxy, cli_proxy)
     pool = (cli_pool or "").strip() or env_pool or (profile_pool or "").strip()
     if not proxy:
         raise ValueError(

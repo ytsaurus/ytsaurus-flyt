@@ -5,7 +5,7 @@ pool: "default"
 
 service_name: "simple-java-udf"
 
-jar_scan_folder: "//home/flyt/libraries"
+jar_scan_folder: "//sys/flink/libraries"
 runtime_jar_basenames:
   - "simple-java-udf"
 
