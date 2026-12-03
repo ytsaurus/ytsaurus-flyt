@@ -1,6 +1,6 @@
 # Architecture
 
-FLYT submits a PyFlink job as a YTsaurus Vanilla operation: one operation per pipeline, no shared cluster. The process builds an [operation spec](https://ytsaurus.tech/docs/ru/user-guide/data-processing/operations/vanilla#primer-specifikacii), uploads the service wheel, references the layers and JARs that are on Cypress, and submits it via the YTsaurus client.
+FLYT submits a PyFlink job as a YTsaurus Vanilla operation: one operation per pipeline, no shared cluster. The process builds an [operation spec](https://ytsaurus.tech/docs/ru/user-guide/data-processing/operations/vanilla#primer-specifikacii), uploads the service wheel (a [Flink SQL script](docs/sql.md) instead, when that is the job), references the layers and JARs that are on Cypress, and submits it via the YTsaurus client.
 
 Two topologies (`cluster_mode`):
 
@@ -76,7 +76,7 @@ Profiles encapsulate cluster proxy/pool, paths, layers, etc.; every profile key 
 What the layers are for and how to build them is in [docs/layers.md](docs/layers.md); here is what is inside. The base layer holds CPython (`python-dist/`), a JRE (`java/`) and PyFlink (`python-runtime/`, with Flink's distribution inside it: the job links `flink/` to it); it is built in containers where you run `flyt` and uploaded under a name made of its Flink and Python versions, so exec nodes do not run `pip` per YT job.
 
 #### flyt layer
-The code flyt runs inside the jobs (`run_scripts/**/*.py`) is not part of the operation's command: the `flyt` layer puts flyt's package into `python-runtime/`, on top of the base layer's packages, and the run scripts call it with `python -m ytsaurus_flyt...`. The file is named by the flyt version; a flyt under development uploads it on every run. The package root imports nothing eagerly, so the in-job modules load without the YTsaurus client and the CLI's dependencies.
+The code flyt runs inside the jobs (`run_scripts/**/*.py`) is not part of the operation's command: the `flyt` layer puts flyt's package into `python-runtime/`, on top of the base layer's packages, and the run scripts call it with `python -m ytsaurus_flyt...`. The pure-Python packages that code imports (`sqlparse` for the SQL runner) are copied next to it from the client's installation. The file is named by the flyt version; a flyt under development uploads it on every run. The package root imports nothing eagerly, so the in-job modules load without the YTsaurus client and the CLI's dependencies.
 
 #### user_deps layer
 The profile's own packages are installed into `python-runtime/` of a third layer, between the base and flyt ones. The base layer's node lists its packages (`@flyt_packages`): they constrain the build and are dropped from the result. The layer's node keeps what it was built from (`@flyt_user_deps`), which `flyt run` compares with the profile.
