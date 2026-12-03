@@ -216,19 +216,16 @@ class YtQueueSinkIntegrationTest {
                         .options(options).build(),
                 ResolvedSchema.of(Column.physical("id", DataTypes.BIGINT()),
                         Column.physical("name", DataTypes.STRING())));
-        DynamicTableSink sink = FactoryUtil.createTableSink(null,
-                ObjectIdentifier.of("catalog", "database", "queue"), table,
+        DynamicTableSink sink = FactoryUtil.createDynamicTableSink(null,
+                ObjectIdentifier.of("catalog", "database", "queue"), table, Map.of(),
                 new Configuration(), getClass().getClassLoader(), false);
         return ((SinkV2Provider) sink.getSinkRuntimeProvider(new SinkRuntimeProviderContext(bounded))).createSink();
     }
 
     private OneInputStreamOperatorTestHarness<RowData, CommittableMessage<Void>> createHarness() throws Exception {
-        OneInputStreamOperatorTestHarness<RowData, CommittableMessage<Void>> harness =
-                new OneInputStreamOperatorTestHarness<>(
-                        new SinkWriterOperatorFactory<RowData, Void>(createSink(YtQueueWriteMode.ROW, false)),
-                        new RowDataSerializer(ROW_TYPE));
-        harness.getStreamConfig().setCheckpointingEnabled(true);
-        return harness;
+        return new OneInputStreamOperatorTestHarness<>(
+                new SinkWriterOperatorFactory<RowData, Void>(createSink(YtQueueWriteMode.ROW, false)),
+                new RowDataSerializer(ROW_TYPE));
     }
 
     private List<YTreeMapNode> readRows() throws Exception {

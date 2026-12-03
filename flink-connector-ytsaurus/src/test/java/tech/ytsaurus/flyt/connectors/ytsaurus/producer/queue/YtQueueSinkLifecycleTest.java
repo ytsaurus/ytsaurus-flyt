@@ -90,7 +90,6 @@ class YtQueueSinkLifecycleTest {
                 ROW_TYPE, YtQueueWriteMode.ROW, "value", options, false, getRetryStrategy(NO_RETRY));
         harness = new OneInputStreamOperatorTestHarness<>(
                 new SinkWriterOperatorFactory<RowData, Void>(sink), new RowDataSerializer(ROW_TYPE));
-        harness.getStreamConfig().setCheckpointingEnabled(true);
         harness.open();
     }
 
