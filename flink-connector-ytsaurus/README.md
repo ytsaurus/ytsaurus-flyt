@@ -976,12 +976,11 @@ WITH (
 ```
 
 Each row goes to tablet `(murmur2(key) & 0x7fffffff) % tablet_count`. Here `key` is the
-binary YSON list of the key values, for example `[7;"order-42"]`, and `murmur2` is the hash
-function of the Kafka producer. Rows with equal keys go to the same tablet from any sink
-subtask. Integer keys of any width are encoded as `int64`, so `INT` and `BIGINT` values
-select the same tablet; nulls are encoded as `#`. Key columns must be integer, `BOOLEAN`,
-`CHAR`/`VARCHAR`, or `BINARY`/`VARBINARY`. In `COLUMN` mode they refer to the Flink schema
-of the message.
+UTF-8 encoding of the key values joined with `|`, for example `7|order-42`, and `murmur2`
+is the hash function of the Kafka producer. A null value is written as `null`. Rows with
+equal keys go to the same tablet from any sink subtask, and `INT` and `BIGINT` values
+select the same tablet. Key columns must be integer, `BOOLEAN`, or `CHAR`/`VARCHAR`. In
+`COLUMN` mode they refer to the Flink schema of the message.
 
 `DISTRIBUTED BY (...)` without an algorithm also uses hash partitioning. `INTO n BUCKETS`
 is optional; the writer fails at startup unless `n` equals the queue tablet count. The

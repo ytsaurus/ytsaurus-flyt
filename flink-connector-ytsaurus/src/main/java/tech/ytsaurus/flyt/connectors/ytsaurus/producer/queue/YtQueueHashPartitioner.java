@@ -1,8 +1,7 @@
 package tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue;
 
-import java.io.ByteArrayOutputStream;
 import java.io.Serializable;
-import java.util.ArrayList;
+import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -13,20 +12,21 @@ import javax.annotation.Nullable;
 import lombok.Getter;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.LogicalType;
+import org.apache.flink.table.types.logical.LogicalTypeFamily;
 import org.apache.flink.table.types.logical.RowType;
-import tech.ytsaurus.ysontree.YTree;
-import tech.ytsaurus.ysontree.YTreeBinarySerializer;
-import tech.ytsaurus.ysontree.YTreeBuilder;
+import org.apache.flink.table.types.logical.utils.LogicalTypeChecks;
 
 /**
  * Routes rows with equal key fields to the same queue tablet, like the Kafka producer does for keyed records.
  *
- * <p>The tablet is {@code (murmur2(key) & 0x7fffffff) % tablet_count}, where {@code key} is the binary YSON list
- * of the key field values and {@code murmur2} is the hash function of Kafka's built-in partitioner.
+ * <p>The tablet is {@code (murmur2(key) & 0x7fffffff) % tablet_count}, where {@code key} is the UTF-8 encoding of
+ * the key field values joined with {@code '|'}, a null value is {@code "null"}, and {@code murmur2} is the hash
+ * function of Kafka's built-in partitioner.
  */
 @Getter
 public final class YtQueueHashPartitioner implements Serializable {
     private static final long serialVersionUID = 1L;
+    private static final char DELIMITER = '|';
 
     private final List<String> keyFields;
     @Nullable
@@ -63,9 +63,9 @@ public final class YtQueueHashPartitioner implements Serializable {
                 throw new IllegalArgumentException("Hash partitioning key field '" + field + "' is not in the schema");
             }
             LogicalType type = rowType.getTypeAt(index);
-            if (valueWriter(type, index) == null) {
+            if (!LogicalTypeChecks.hasWellDefinedString(type) || type.is(LogicalTypeFamily.APPROXIMATE_NUMERIC)) {
                 throw new IllegalArgumentException("Hash partitioning key field '" + field + "' has unsupported type " +
-                        type + "; use integer, boolean, character string or binary types");
+                        type + "; use integer, boolean or character string types");
             }
         }
     }
@@ -79,58 +79,27 @@ public final class YtQueueHashPartitioner implements Serializable {
         if (tabletCount <= 0 || tabletCount > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Unsupported queue tablet count " + tabletCount);
         }
-        List<FieldWriter> writers = new ArrayList<>(keyFields.size());
-        for (String field : keyFields) {
-            int index = rowType.getFieldIndex(field);
-            FieldWriter value = valueWriter(rowType.getTypeAt(index), index);
-            writers.add((row, builder) -> {
-                if (row.isNullAt(index)) {
-                    builder.entity();
-                } else {
-                    value.write(row, builder);
-                }
-            });
-        }
+        RowData.FieldGetter[] getters = keyFields.stream()
+                .map(field -> {
+                    int index = rowType.getFieldIndex(field);
+                    return RowData.createFieldGetter(rowType.getTypeAt(index), index);
+                })
+                .toArray(RowData.FieldGetter[]::new);
         int tablets = (int) tabletCount;
-        return row -> tabletIndex(encodeKey(row, writers), tablets);
+        return row -> {
+            StringBuilder key = new StringBuilder();
+            for (int i = 0; i < getters.length; i++) {
+                if (i > 0) {
+                    key.append(DELIMITER);
+                }
+                key.append(getters[i].getFieldOrNull(row));
+            }
+            return tabletIndex(key.toString().getBytes(StandardCharsets.UTF_8), tablets);
+        };
     }
 
     static int tabletIndex(byte[] key, int tabletCount) {
         return (murmur2(key) & 0x7fffffff) % tabletCount;
-    }
-
-    private static byte[] encodeKey(RowData row, List<FieldWriter> writers) {
-        YTreeBuilder builder = YTree.builder().beginList();
-        for (FieldWriter writer : writers) {
-            writer.write(row, builder);
-        }
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        YTreeBinarySerializer.serialize(builder.endList().build(), output);
-        return output.toByteArray();
-    }
-
-    @Nullable
-    private static FieldWriter valueWriter(LogicalType type, int index) {
-        switch (type.getTypeRoot()) {
-            case TINYINT:
-                return (row, builder) -> builder.value((long) row.getByte(index));
-            case SMALLINT:
-                return (row, builder) -> builder.value((long) row.getShort(index));
-            case INTEGER:
-                return (row, builder) -> builder.value((long) row.getInt(index));
-            case BIGINT:
-                return (row, builder) -> builder.value(row.getLong(index));
-            case BOOLEAN:
-                return (row, builder) -> builder.value(row.getBoolean(index));
-            case CHAR:
-            case VARCHAR:
-                return (row, builder) -> builder.value(row.getString(index).toBytes());
-            case BINARY:
-            case VARBINARY:
-                return (row, builder) -> builder.value(row.getBinary(index));
-            default:
-                return null;
-        }
     }
 
     /** The murmur2 hash of Kafka's {@code Utils.murmur2}. */
@@ -169,10 +138,5 @@ public final class YtQueueHashPartitioner implements Serializable {
         h *= m;
         h ^= h >>> 15;
         return h;
-    }
-
-    @FunctionalInterface
-    private interface FieldWriter {
-        void write(RowData row, YTreeBuilder builder);
     }
 }

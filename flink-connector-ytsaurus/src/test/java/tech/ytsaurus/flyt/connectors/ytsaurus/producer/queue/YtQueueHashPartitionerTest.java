@@ -25,7 +25,8 @@ class YtQueueHashPartitionerTest {
             DataTypes.FIELD("order_id", DataTypes.STRING()),
             DataTypes.FIELD("payload", DataTypes.STRING()),
             DataTypes.FIELD("small_tenant_id", DataTypes.INT()),
-            DataTypes.FIELD("amount", DataTypes.DOUBLE())).getLogicalType();
+            DataTypes.FIELD("amount", DataTypes.DOUBLE()),
+            DataTypes.FIELD("raw", DataTypes.BYTES())).getLogicalType();
     private static final YtQueueHashPartitioner BY_ORDER = YtQueueHashPartitioner.of("tenant_id", "order_id");
 
     @ParameterizedTest
@@ -43,10 +44,12 @@ class YtQueueHashPartitionerTest {
     }
 
     @Test
-    void routesYsonEncodedKeyLikeKafka() {
-        // Expected values come from Kafka's Utils.murmur2 over the binary YSON lists [7; "order-42"] and [7; #].
-        assertThat(BY_ORDER.createRouter(ROW_TYPE, 5).applyAsInt(row(7L, "order-42", "created"))).isEqualTo(1);
-        assertThat(BY_ORDER.createRouter(ROW_TYPE, 8).applyAsInt(row(7L, null, "created"))).isEqualTo(5);
+    void routesJoinedKeyLikeKafka() {
+        // Expected values come from Kafka's Utils.murmur2 over the UTF-8 keys "7|order-42", "7|null" and "7|заказ-42".
+        assertThat(BY_ORDER.createRouter(ROW_TYPE, 5).applyAsInt(row(7L, "order-42", "created"))).isEqualTo(4);
+        assertThat(BY_ORDER.createRouter(ROW_TYPE, 8).applyAsInt(row(7L, "order-42", "created"))).isEqualTo(6);
+        assertThat(BY_ORDER.createRouter(ROW_TYPE, 5).applyAsInt(row(7L, null, "created"))).isEqualTo(1);
+        assertThat(BY_ORDER.createRouter(ROW_TYPE, 8).applyAsInt(row(7L, "заказ-42", "created"))).isEqualTo(3);
     }
 
     @Test
@@ -77,7 +80,7 @@ class YtQueueHashPartitionerTest {
         YtQueueHashPartitioner restored = InstantiationUtil.clone(
                 new YtQueueHashPartitioner(List.of("tenant_id", "order_id"), 8), getClass().getClassLoader());
 
-        assertThat(restored.createRouter(ROW_TYPE, 8).applyAsInt(row(7L, null, "created"))).isEqualTo(5);
+        assertThat(restored.createRouter(ROW_TYPE, 8).applyAsInt(row(7L, "заказ-42", "created"))).isEqualTo(3);
         assertThat(assertThrows(IllegalArgumentException.class, () -> restored.createRouter(ROW_TYPE, 4)))
                 .hasMessageContaining("bucket count 8").hasMessageContaining("tablet count 4");
     }
@@ -89,10 +92,11 @@ class YtQueueHashPartitionerTest {
         assertThrows(IllegalArgumentException.class, () -> new YtQueueHashPartitioner(List.of("order_id"), 0));
         assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("missing").validate(ROW_TYPE));
         assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("amount").validate(ROW_TYPE));
+        assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("raw").validate(ROW_TYPE));
     }
 
     private static GenericRowData row(long tenantId, String orderId, String payload) {
         return GenericRowData.of(tenantId, orderId == null ? null : StringData.fromString(orderId),
-                StringData.fromString(payload), null, null);
+                StringData.fromString(payload), null, null, null);
     }
 }
