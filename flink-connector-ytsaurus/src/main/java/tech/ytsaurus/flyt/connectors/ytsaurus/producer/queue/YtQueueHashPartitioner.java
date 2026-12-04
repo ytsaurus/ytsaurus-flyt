@@ -20,8 +20,8 @@ import org.apache.flink.table.types.logical.utils.LogicalTypeChecks;
  * Routes rows with equal key fields to the same queue tablet, like the Kafka producer does for keyed records.
  *
  * <p>The tablet is {@code (murmur2(key) & 0x7fffffff) % tablet_count}, where {@code key} is the UTF-8 encoding of
- * the key field values joined with {@code '|'}, a null value is {@code "null"}, and {@code murmur2} is the hash
- * function of Kafka's built-in partitioner.
+ * the key field values joined with {@code '|'}, a null value is {@code "null"}, and {@code murmur2} is 32-bit
+ * MurmurHash2.
  */
 @Getter
 public final class YtQueueHashPartitioner implements Serializable {
@@ -102,7 +102,7 @@ public final class YtQueueHashPartitioner implements Serializable {
         return (murmur2(key) & 0x7fffffff) % tabletCount;
     }
 
-    /** The murmur2 hash of Kafka's {@code Utils.murmur2}. */
+    /** 32-bit MurmurHash2 with seed {@code 0x9747b28c}, as in commons-codec {@code MurmurHash2.hash32(byte[], int)}. */
     static int murmur2(byte[] data) {
         int length = data.length;
         int m = 0x5bd1e995;

@@ -3,9 +3,11 @@ package tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.function.ToIntFunction;
 
+import org.apache.commons.codec.digest.MurmurHash2;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
@@ -39,13 +41,23 @@ class YtQueueHashPartitionerTest {
             "foobar, -790332482",
             "a-little-bit-long-string, -985981536"
     })
-    void murmur2MatchesKafka(String input, int expected) {
+    void murmur2MatchesKnownValues(String input, int expected) {
         assertThat(YtQueueHashPartitioner.murmur2(input.getBytes(StandardCharsets.UTF_8))).isEqualTo(expected);
     }
 
     @Test
-    void routesJoinedKeyLikeKafka() {
-        // Expected values come from Kafka's Utils.murmur2 over the UTF-8 keys "7|order-42", "7|null" and "7|заказ-42".
+    void murmur2MatchesCommonsCodec() {
+        Random random = new Random(42);
+        for (int i = 0; i < 10_000; i++) {
+            byte[] data = new byte[random.nextInt(64)];
+            random.nextBytes(data);
+            assertThat(YtQueueHashPartitioner.murmur2(data)).isEqualTo(MurmurHash2.hash32(data, data.length));
+        }
+    }
+
+    @Test
+    void routesJoinedKey() {
+        // Expected values come from commons-codec MurmurHash2 over the UTF-8 keys "7|order-42", "7|null", "7|заказ-42".
         assertThat(BY_ORDER.createRouter(ROW_TYPE, 5).applyAsInt(row(7L, "order-42", "created"))).isEqualTo(4);
         assertThat(BY_ORDER.createRouter(ROW_TYPE, 8).applyAsInt(row(7L, "order-42", "created"))).isEqualTo(6);
         assertThat(BY_ORDER.createRouter(ROW_TYPE, 5).applyAsInt(row(7L, null, "created"))).isEqualTo(1);
