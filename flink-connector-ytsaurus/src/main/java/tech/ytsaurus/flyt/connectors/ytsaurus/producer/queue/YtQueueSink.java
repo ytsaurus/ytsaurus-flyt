@@ -49,6 +49,9 @@ public class YtQueueSink implements Sink<RowData> {
         this.writeMode = Objects.requireNonNull(writeMode, "Queue write mode must not be null");
         this.valueColumn = Objects.requireNonNull(valueColumn, "Queue payload column must not be null");
         this.writerOptions = Objects.requireNonNull(writerOptions, "Queue writer options must not be null");
+        if (writerOptions.getPartitioner() != null) {
+            writerOptions.getPartitioner().validate(rowType);
+        }
         this.useTls = useTls;
         this.retryStrategy = Objects.requireNonNull(retryStrategy, "Retry strategy supplier must not be null");
     }

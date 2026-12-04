@@ -916,8 +916,8 @@ INSERT INTO queue_output VALUES (1, 'hello'), (2, 'world');
 
 `ROW` is the default write mode. The Flink fields map to columns in the queue, and
 `format = 'yson'` is required. Unknown columns and system columns in the Flink schema
-are rejected. Use `sink.partition-index` to select a tablet instead of declaring
-`$tablet_index` as a physical column.
+are rejected. Use [`DISTRIBUTED BY`](#partitioning) to route rows to tablets instead of
+declaring `$tablet_index` as a physical column.
 
 The existing YSON encoder cannot preserve decimal values or fractional seconds in
 `TIME`. The sink rejects these types, including nested fields, instead of writing
@@ -956,6 +956,52 @@ Read and write mode options are independent.
 For YSON payloads, the reader needs `flink-yson` 1.1.1 or newer to accept the
 encoder's trailing semicolon.
 
+### Partitioning
+
+Declare `DISTRIBUTED BY` to route rows by key, like the Kafka sink routes keyed records:
+
+```sql
+CREATE TABLE orders_queue (
+    tenant_id BIGINT,
+    order_id STRING,
+    status STRING
+) DISTRIBUTED BY HASH(tenant_id, order_id)
+WITH (
+    'connector' = 'ytsaurus-queue',
+    'proxy' = '<proxy>',
+    'path' = '//tmp/orders_queue',
+    'credentials-source' = 'env',
+    'format' = 'yson'
+);
+```
+
+Each row goes to tablet `(murmur2(key) & 0x7fffffff) % tablet_count`. Here `key` is the
+UTF-8 encoding of the key values joined with `|`, for example `7|order-42`, and `murmur2`
+is the hash function of the Kafka producer. A null value is written as `null`. Rows with
+equal keys go to the same tablet from any sink subtask, and `INT` and `BIGINT` values
+select the same tablet. Key columns must be integer, `BOOLEAN`, or `CHAR`/`VARCHAR`. In
+`COLUMN` mode they refer to the Flink schema of the message.
+
+`DISTRIBUTED BY (...)` without an algorithm also uses hash partitioning. `INTO n BUCKETS`
+is optional; the writer fails at startup unless `n` equals the queue tablet count. The
+tablet count is read when the writer starts. Resharding the queue requires unmounting it,
+which fails running writers; after a restart keys are routed by the new tablet count, so
+rows of one key written before and after resharding can be in different tablets.
+
+Routing does not order rows across sink subtasks: a tablet stores rows in transaction
+commit order. To keep the input order of a key, its rows must reach the sink through one
+subtask, for example via `keyBy` on the key fields in the DataStream API. Flink 1.20 does
+not shuffle rows by the `DISTRIBUTED BY` columns before the sink. Within one subtask, see
+the ordering note in [Delivery and buffering](#delivery-and-buffering).
+
+In the DataStream API, pass the partitioner in the writer options of `YtQueueSink`:
+
+```java
+YtQueueWriterOptions options = new YtQueueWriterOptions(
+        1000, 99000, Duration.ofSeconds(1), Duration.ofSeconds(10), Duration.ofMinutes(5),
+        YtQueueHashPartitioner.of("tenant_id", "order_id"));
+```
+
 ### Delivery and buffering
 
 Rows are sent in modifications within tablet transactions using the
@@ -977,11 +1023,10 @@ its response was lost, this replay can produce duplicates. `NO_RETRY` disables t
 commit retries. Errors before commit or after retries are exhausted fail the task
 instead of discarding rows.
 
-Without `sink.partition-index`, YTsaurus chooses a mounted tablet. With it, every row
-from this sink is written to that partition. Multiple sink subtasks can append
-concurrently; there is no global ordering guarantee. Even with one subtask and a fixed
-partition, asynchronous modification batches within a transaction can be appended in
-a different order. Keep the queue schema and tablet layout unchanged while the job is running.
+Without `DISTRIBUTED BY`, YTsaurus chooses a mounted tablet. Multiple sink subtasks can
+append concurrently; there is no global ordering guarantee. Even with one subtask and
+hash partitioning, asynchronous modification batches within a transaction can be
+appended in a different order. Keep the queue schema and tablet layout unchanged while the job is running.
 
 The writer retains buffered and uncommitted rows in memory. Both row limits must
 be positive, and their sum must not exceed `100000`. These limits count rows, so
@@ -1010,7 +1055,6 @@ Credentials are resolved on the task at runtime.
 | `commit-transaction-period` | Duration | `10 s` | Transaction commit period; `0 ms` disables periodic commits |
 | `transaction-timeout` | Duration | `5 min` | Maximum wait for pending modifications before commit; at least `1 s`. Does not override RPC timeouts |
 | `retry-strategy` | Enum | `EXPONENTIAL` | Commit retry strategy: `EXPONENTIAL` or `NO_RETRY`; retries replay rows in a new transaction and may produce duplicates |
-| `sink.partition-index` | Integer | - | Fixed zero-based partition index; otherwise YTsaurus selects the tablet |
 | `sink.parallelism` | Integer | - | Optional positive Flink sink parallelism |
 
 ## Contributing

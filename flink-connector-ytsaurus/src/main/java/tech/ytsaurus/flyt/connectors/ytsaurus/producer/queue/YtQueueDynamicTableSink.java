@@ -1,13 +1,18 @@
 package tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue;
 
+import java.util.EnumSet;
+import java.util.Set;
+
 import javax.annotation.Nullable;
 
 import lombok.Builder;
 import org.apache.flink.api.common.serialization.SerializationSchema;
+import org.apache.flink.table.catalog.TableDistribution;
 import org.apache.flink.table.connector.ChangelogMode;
 import org.apache.flink.table.connector.format.EncodingFormat;
 import org.apache.flink.table.connector.sink.DynamicTableSink;
 import org.apache.flink.table.connector.sink.SinkV2Provider;
+import org.apache.flink.table.connector.sink.abilities.SupportsBucketing;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.RowType;
@@ -17,7 +22,7 @@ import org.apache.flink.util.function.SerializableSupplier;
 import tech.ytsaurus.flyt.connectors.ytsaurus.common.credentials.CredentialsProvider;
 
 @Builder
-public class YtQueueDynamicTableSink implements DynamicTableSink {
+public class YtQueueDynamicTableSink implements DynamicTableSink, SupportsBucketing {
     private final String proxy;
     private final String queuePath;
     private final CredentialsProvider credentialsProvider;
@@ -51,6 +56,17 @@ public class YtQueueDynamicTableSink implements DynamicTableSink {
                 useTls,
                 retryStrategy);
         return SinkV2Provider.of(sink, parallelism);
+    }
+
+    /** {@code DISTRIBUTED BY (...)} without an algorithm also uses hash partitioning. */
+    @Override
+    public Set<TableDistribution.Kind> listAlgorithms() {
+        return EnumSet.of(TableDistribution.Kind.HASH, TableDistribution.Kind.UNKNOWN);
+    }
+
+    @Override
+    public boolean requiresBucketCount() {
+        return false;
     }
 
     @Override

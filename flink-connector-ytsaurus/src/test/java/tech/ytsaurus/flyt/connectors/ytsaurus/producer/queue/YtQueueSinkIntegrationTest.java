@@ -203,7 +203,6 @@ class YtQueueSinkIntegrationTest {
         if (mode == YtQueueWriteMode.COLUMN) {
             options.put("sink.value-column", "payload");
         }
-        options.put("sink.partition-index", "0");
         options.put("rows-in-modification-limit", "2");
         options.put("rows-in-transaction-limit", "5");
         options.put("flush-modification-period", "0 ms");
