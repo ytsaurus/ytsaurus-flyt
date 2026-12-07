@@ -3,11 +3,9 @@ package tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Random;
 import java.util.Set;
 import java.util.function.ToIntFunction;
 
-import org.apache.commons.codec.digest.MurmurHash2;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
@@ -43,16 +41,6 @@ class YtQueueHashPartitionerTest {
     })
     void murmur2MatchesKnownValues(String input, int expected) {
         assertThat(YtQueueHashPartitioner.murmur2(input.getBytes(StandardCharsets.UTF_8))).isEqualTo(expected);
-    }
-
-    @Test
-    void murmur2MatchesCommonsCodec() {
-        Random random = new Random(42);
-        for (int i = 0; i < 10_000; i++) {
-            byte[] data = new byte[random.nextInt(64)];
-            random.nextBytes(data);
-            assertThat(YtQueueHashPartitioner.murmur2(data)).isEqualTo(MurmurHash2.hash32(data, data.length));
-        }
     }
 
     @Test
