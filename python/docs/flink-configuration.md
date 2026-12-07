@@ -12,7 +12,7 @@ Layers, later wins:
 4. `flyt run -D KEY=VALUE`, repeatable;
 5. what the pipeline sets in code (`t_env.get_config().set(...)`), for the options Flink reads when the job is submitted: parallelism, checkpointing, `pipeline.*`, `table.*`. Cluster options (memory, slots, metrics reporters, JVM flags) are read when the processes start, before the script runs, and belong in the Flink configuration.
 
-`flyt run --flink-conf FILE` replaces the profile's whole Flink configuration (`base_flink_conf_path` and `flink_config_override`) for one run; `-D` of the same command still applies over the file. The flags go before the script:
+`flyt run --flink-conf FILE` replaces the profile's whole Flink configuration (`base_flink_conf_path` and `flink_config_override`) for one run; `-D` of the same command still applies over the file.
 
 ```bash
 flyt run --flink-conf ./flink-config.yaml \
@@ -43,7 +43,7 @@ Both modes, overridable:
 | `taskmanager.jvm-exit-on-oom` | `true` | an out-of-memory JVM dies and is restarted by YT instead of hanging in GC |
 | `heartbeat.timeout`, `heartbeat.interval`, `heartbeat.rpc-failure-threshold` | `120000`, `5000`, `9` | Flink's 50 s timeout loses TaskManagers on shared exec nodes to GC pauses and network hiccups |
 | `web.submit.enable`, `web.cancel.enable` | `false` | the REST API has no authentication and is reachable from the YT cluster network: it accepts no jar upload, and the web UI has no Cancel button (the REST API still cancels a job); stop a run by aborting the YT operation |
-| `python.executable`, `python.client.executable` | `python_bin` | the layer's interpreter |
+| `python.executable`, `python.client.executable` | the interpreter of the job | the job's own interpreter ([layers](layers.md#python-and-java)); the job adds them to `config.yaml` |
 
 ## Sizing
 

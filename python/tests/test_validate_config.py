@@ -1,5 +1,7 @@
 """flyt validate rows for application mode: the cluster as flyt run resolves it."""
 
+from unittest.mock import MagicMock
+
 from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.validate_config import validate_flyt_config
 
@@ -63,3 +65,12 @@ def test_validate_fails_on_an_invalid_memory_size_in_the_flink_config():
     rows = validate_flyt_config(FlytConfig(cluster_mode="application", flink_config_override=override))
     assert _named(rows, "cluster_mode")[0][0] is False
     assert "not a memory size" in _named(rows, "cluster_mode")[0][1]
+
+
+def test_validate_checks_that_the_pre_built_layers_are_on_the_cluster():
+    cfg = FlytConfig(pre_built_layer_paths=["//porto/base", "//porto/jdk"])
+    yt = MagicMock()
+    yt.exists.side_effect = lambda path: path != "//porto/jdk"
+    rows = _named(validate_flyt_config(cfg, proxy="http://x", yt_client=yt), "base layer")
+    assert rows[-1] == (False, "//porto/jdk of pre_built_layer_paths is missing")
+    assert [ok for ok, _ in rows] == [True, False]

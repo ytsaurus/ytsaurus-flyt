@@ -7,8 +7,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-_VALID_SQUASHFS_DELIVERY: Tuple[str, ...] = ("layer_paths", "sandbox_unpack")
 _VALID_SQUASHFS_COMPRESSION: Tuple[str, ...] = ("gzip", "xz", "zstd", "lz4")
+# Layers flyt builds; each key of ``squashfs_layer_dirs`` is the Cypress directory of one of them.
+SQUASHFS_LAYER_NAMES: Tuple[str, ...] = ("base",)
 
 
 class ClusterMode(str, Enum):
@@ -18,10 +19,6 @@ class ClusterMode(str, Enum):
     """One YT job; PyFlink starts JobManager and TaskManager inside the script's JVM."""
     APPLICATION = "application"
     """A gang JobManager YT job running the script plus ``flyt.taskmanager.replicas`` TaskManager YT jobs."""
-
-
-# Typical OpenJDK 11 path on Debian/Ubuntu exec images; single source for FlytConfig default and CLI profile template.
-DEFAULT_JAVA_HOME = "/usr/lib/jvm/java-11-openjdk-amd64"
 
 
 def _normalize_jar_basename_list(val: Any) -> List[str]:
@@ -48,32 +45,14 @@ class FlytConfig:
     jar_scan_folder: str = ""
     """YT path to a folder of JARs for ``flink/lib``, referenced by basename below."""
 
-    embed_squashfs_layer_jar_basenames: List[str] = field(default_factory=list)
-    """Basenames (no version; optional ``.jar`` suffix) to resolve from :attr:`jar_scan_folder` and pack
-    into the SquashFS layer. Listed together with :attr:`runtime_jar_basenames` for resolution; routing
-    uses :func:`~ytsaurus_flyt.flink_lib_jars.partition_flink_lib_jars_for_delivery`. Disjoint from
-    ``runtime_jar_basenames``.
-    """
-
     runtime_jar_basenames: List[str] = field(default_factory=list)
-    """Basenames to resolve from :attr:`jar_scan_folder` and deliver only as operation ``file_paths``
-    (staged into ``flink/lib``), not inside the SquashFS. Disjoint from ``embed_squashfs_layer_jar_basenames``.
+    """Basenames (no version; optional ``.jar`` suffix) to resolve from :attr:`jar_scan_folder` and deliver as
+    operation ``file_paths`` (staged into ``flink/lib``).
     """
 
     # --- Service ---
     service_name: str = ""
     """Service name (wheel cache paths, logging)."""
-
-    # --- Environment ---
-    java_home: str = DEFAULT_JAVA_HOME
-    """Path to JAVA_HOME inside the job container (matches the SquashFS layout after unpack/mount)."""
-
-    python_bin: str = "/usr/bin/python3"
-    """Path to the Python binary on the exec node. Must match the ABI of
-    ``runtime_python_version`` when using SquashFS (wheels in ``python-runtime/`` are
-    built for that interpreter). If ``runtime_python_version`` is 3.10 but this path
-    is Python 3.8, native deps (e.g. grpc) fail with import errors.
-    """
 
     # --- Optional ---
     network_project: Optional[str] = None
@@ -91,33 +70,30 @@ class FlytConfig:
 
     job_yt_proxy: str = ""
     """YT HTTP proxy as reachable from inside the jobs, for ``application`` mode discovery.
-    Defaults to the client proxy; set it when the client goes through a tunnel or port-forward
-    (e.g. ``http-proxies.default.svc.cluster.local`` for a Kind cluster reached via localhost).
+    Defaults to the client proxy, or to the cluster's own proxy hosts when the client proxy is a loopback
+    address (a tunnel or port-forward); set it when neither is reachable from the jobs.
     """
 
     extra_file_paths: List[str] = field(default_factory=list)
     """Additional YT file paths to include in the operation (configs, etc.)."""
 
-    runtime_python_packages: List[str] = field(default_factory=list)
-    """Package specs for the SquashFS layer build only (e.g. ``apache-flink==1.20.1``)."""
+    flink_version: str = ""
+    """Apache Flink version of the base layer (e.g. ``1.20.1``): it holds ``apache-flink==<flink_version>``."""
 
     runtime_python_version: str = ""
-    """Python ABI for the SquashFS layer (e.g. ``3.10``); required when ``runtime_python_packages`` is set.
-    Wheels and ``pip install`` run in ``python:<version>-slim`` (Docker/Podman on the build machine).
-    Must match ``python_bin`` on exec nodes (same ``major.minor``).
+    """Python ``major.minor`` (e.g. ``3.10``). The base layer bundles a CPython of this version, so the jobs do
+    not use the exec node's Python. With :attr:`pre_built_layer_paths` the jobs run ``PYTHON_BIN`` of
+    :attr:`extra_environment`, else ``/usr/bin/python<version>`` (``/usr/bin/python3`` when unset).
     """
 
-    squashfs_layer_cache_prefix: str = ""
-    """Cypress directory for cached SquashFS layers (e.g. under ``//home/flyt/clusters/<profile>/layers``). Empty uses ``//tmp/flyt_squashfs_layers``."""
+    squashfs_layer_dirs: Dict[str, str] = field(default_factory=dict)
+    """Cypress directories of the layers flyt builds with ``flyt build-layer``, by layer name; flyt names the
+    files itself. ``base`` (CPython, a JRE and PyFlink) is ``base-v<N>-flink-<flink_version>-py<runtime_python_version>.squashfs``.
+    The layers are shipped as ``file_paths`` and unpacked in the sandbox.
+    """
 
     squashfs_compression: str = "gzip"
     """``mksquashfs`` compression: ``gzip``, ``xz``, ``zstd``, or ``lz4`` (if supported)."""
-
-    squashfs_layer_delivery: str = "layer_paths"
-    """layer_paths: mount SquashFS on exec nodes. sandbox_unpack: ship .squashfs as file_paths and unpack in the sandbox."""
-
-    squashfs_tools_cache_prefix: str = ""
-    """Cypress directory for cached ``flyt_unsquashfs`` helper binary (``sandbox_unpack``). Empty uses ``//tmp/flyt_squashfs_tools``."""
 
     extra_environment: Dict[str, str] = field(default_factory=dict)
     """Additional environment variables to set in the Vanilla operation."""
@@ -127,9 +103,9 @@ class FlytConfig:
     10 in ``minicluster`` mode, ``max(10, 5 * flyt.taskmanager.replicas)`` in ``application`` mode."""
 
     pre_built_layer_paths: List[str] = field(default_factory=list)
-    """Pre-built Cypress layer paths (e.g. Porto layers) to use as ``layer_paths``
-    instead of building a SquashFS layer.  When non-empty, ``ensure_runtime_layer``
-    is skipped entirely.
+    """Pre-built Cypress layer paths (e.g. Porto layers) that replace the ``base`` layer; with them YT mounts
+    every layer of the operation (``layer_paths``) instead of the sandbox unpack. Such a base brings its own
+    Python and Java: ``PYTHON_BIN`` and ``JAVA_HOME`` in :attr:`extra_environment`.
     """
 
     # --- Cluster topology ---
@@ -168,14 +144,20 @@ class FlytConfig:
     """Flink options applied over :attr:`base_flink_conf_path`; ``flyt run -D KEY=VALUE`` goes over both."""
 
     def __post_init__(self) -> None:
-        d = (self.squashfs_layer_delivery or "").strip()
         c = (self.squashfs_compression or "").strip().lower()
-        if d not in _VALID_SQUASHFS_DELIVERY:
-            raise ValueError(f"squashfs_layer_delivery must be one of {list(_VALID_SQUASHFS_DELIVERY)}, got {d!r}")
         if c not in _VALID_SQUASHFS_COMPRESSION:
             raise ValueError(f"squashfs_compression must be one of {list(_VALID_SQUASHFS_COMPRESSION)}, got {c!r}")
-        self.squashfs_layer_delivery = d
         self.squashfs_compression = c
+        self.squashfs_layer_dirs = {
+            str(k): str(v).strip().rstrip("/") for k, v in (self.squashfs_layer_dirs or {}).items()
+        }
+        unknown_layers = sorted(set(self.squashfs_layer_dirs) - set(SQUASHFS_LAYER_NAMES))
+        if unknown_layers:
+            raise ValueError(
+                f"squashfs_layer_dirs keys must be among {list(SQUASHFS_LAYER_NAMES)}, got {unknown_layers}"
+            )
+        if self.pre_built_layer_paths and self.squashfs_layer_dirs.get("base"):
+            raise ValueError("squashfs_layer_dirs.base and pre_built_layer_paths both set the base layer; keep one")
         mode = str(self.cluster_mode.value if isinstance(self.cluster_mode, ClusterMode) else self.cluster_mode or "")
         try:
             self.cluster_mode = ClusterMode(mode.strip().lower())
@@ -196,15 +178,7 @@ class FlytConfig:
         self.base_flink_conf_path = (self.base_flink_conf_path or "").strip()
         self.job_yt_proxy = (self.job_yt_proxy or "").strip()
         self.sidecar_command = (self.sidecar_command or "").strip()
-        self.embed_squashfs_layer_jar_basenames = _normalize_jar_basename_list(self.embed_squashfs_layer_jar_basenames)
         self.runtime_jar_basenames = _normalize_jar_basename_list(self.runtime_jar_basenames)
-        emb = set(self.embed_squashfs_layer_jar_basenames)
-        run = set(self.runtime_jar_basenames)
-        if emb & run:
-            raise ValueError(
-                "Basenames cannot appear in both embed_squashfs_layer_jar_basenames and runtime_jar_basenames: "
-                f"{sorted(emb & run)}"
-            )
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain dict (dataclass fields only)."""
@@ -241,18 +215,18 @@ class FlytConfig:
 
 
 # Messages shared with validate_flyt_config row output
-SQUASHFS_VALIDATE_RUNTIME_PACKAGES_MSG = "required for SquashFS"
-SQUASHFS_VALIDATE_RUNTIME_VERSION_MSG = "required (e.g. 3.10); must match python_bin on exec nodes"
+LAYER_CONFIG_FLINK_VERSION_MSG = "required for the base layer (e.g. 1.20.1)"
+LAYER_CONFIG_RUNTIME_VERSION_MSG = "required for the base layer (e.g. 3.10)"
+LAYER_CONFIG_BASE_DIR_MSG = "squashfs_layer_dirs.base or pre_built_layer_paths is required"
 
 
-def require_squashfs_runtime_config(config: FlytConfig) -> None:
-    """Raise if SquashFS layer prerequisites are missing."""
+def require_layer_config(config: FlytConfig) -> None:
+    """Raise if the base layer of the profile cannot be named."""
     if config.pre_built_layer_paths:
         return
-    if not config.runtime_python_packages:
-        raise ValueError("runtime_python_packages is required (e.g. apache-flink) to build the SquashFS runtime layer.")
+    if not config.squashfs_layer_dirs.get("base"):
+        raise ValueError(f"{LAYER_CONFIG_BASE_DIR_MSG}.")
+    if not (config.flink_version or "").strip():
+        raise ValueError(f"flink_version is {LAYER_CONFIG_FLINK_VERSION_MSG}.")
     if not (config.runtime_python_version or "").strip():
-        raise ValueError(
-            'runtime_python_version is required (e.g. "3.10") for SquashFS; '
-            "it must match python_bin on exec nodes (same major.minor)."
-        )
+        raise ValueError(f"runtime_python_version is {LAYER_CONFIG_RUNTIME_VERSION_MSG}.")

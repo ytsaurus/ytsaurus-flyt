@@ -156,8 +156,9 @@ def mebibytes(size_bytes: int) -> str:
     return f"{max(int(size_bytes) // MIB, 1)}m"
 
 
-def common_defaults(config: FlytConfig) -> Dict[str, str]:
-    """flyt's defaults that do not depend on the mode; the user's configuration overrides any of them."""
+def common_defaults() -> Dict[str, str]:
+    """flyt's defaults that do not depend on the mode; the user's configuration overrides any of them. The job
+    adds ``python.executable`` and ``python.client.executable``: only it knows where the interpreter is."""
     return {
         # Without checkpointing Flink defaults to no restarts: a failure would end the script and turn
         # into a YT job restart (a full gang restart in application mode) instead of a Flink job restart.
@@ -173,8 +174,6 @@ def common_defaults(config: FlytConfig) -> Dict[str, str]:
         # The REST API has no authentication: no jar upload through it; cancel only leaves the web UI.
         "web.submit.enable": "false",
         "web.cancel.enable": "false",
-        "python.executable": config.python_bin,
-        "python.client.executable": config.python_bin,
     }
 
 

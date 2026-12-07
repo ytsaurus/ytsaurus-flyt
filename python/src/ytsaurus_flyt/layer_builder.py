@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
 from typing import TYPE_CHECKING, List
 
-from ytsaurus_flyt.config import FlytConfig, require_squashfs_runtime_config
-from ytsaurus_flyt.container_runtime import get_container_runtime_command, python_slim_image, run_expect_zero
-from ytsaurus_flyt.flink_lib_jars import download_flink_lib_jars
+from ytsaurus_flyt.config import FlytConfig, require_layer_config
+from ytsaurus_flyt.container_runtime import (
+    LAYER_PLATFORM,
+    get_container_runtime_command,
+    python_slim_image,
+    run_expect_zero,
+)
 from ytsaurus_flyt.wheel_utils import download_runtime_wheels
 
 if TYPE_CHECKING:
@@ -21,28 +24,31 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-LAYER_SCHEMA_VERSION = "1"
-
-_PYFLINK_HOME_PY = (
-    "import os, pyflink\nfrom pathlib import Path\nprint(Path(os.path.dirname(os.path.abspath(pyflink.__file__))))"
-)
+# Part of the base layer's file name: bump when its layout changes, so older flyt versions keep their file.
+BASE_LAYER_VERSION = 1
 
 
-def compute_layer_hash(
-    config: FlytConfig,
-    flink_lib_jar_yt_paths: List[str],
-) -> str:
-    payload = {
-        "v": LAYER_SCHEMA_VERSION,
-        "runtime_python_packages": sorted(config.runtime_python_packages),
-        "runtime_python_version": config.runtime_python_version,
-        "java_home": config.java_home,
-        "python_bin": config.python_bin,
-        "squashfs_compression": config.squashfs_compression,
-        "flink_lib_jar_yt_paths": sorted(flink_lib_jar_yt_paths),
-    }
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(raw).hexdigest()[:16]
+class LayerNotFoundError(RuntimeError):
+    """A SquashFS layer of the profile is not on the cluster."""
+
+
+_MKSQUASHFS_IMAGE = "docker.io/library/alpine:3.19"
+# Glibc with a shell and CA certificates (the distroless ``:latest`` has only the uv binary).
+_UV_IMAGE = "ghcr.io/astral-sh/uv:bookworm-slim"
+
+
+def base_layer_java_version(flink_version: str) -> str:
+    """Eclipse Temurin feature version bundled with a Flink version: Flink 2 needs Java 17."""
+    return "17" if int(flink_version.split(".", 1)[0]) >= 2 else "11"
+
+
+def base_layer_path(config: FlytConfig) -> str:
+    """Cypress path of the profile's base layer: its directory plus a name made of the versions inside."""
+    if config.pre_built_layer_paths:
+        raise ValueError("pre_built_layer_paths is the base of this profile; flyt does not build it.")
+    require_layer_config(config)
+    name = f"base-v{BASE_LAYER_VERSION}-flink-{config.flink_version.strip()}-py{config.runtime_python_version.strip()}"
+    return f"{config.squashfs_layer_dirs['base']}/{name}.squashfs"
 
 
 def _run_mksquashfs(
@@ -51,6 +57,10 @@ def _run_mksquashfs(
     compression: str,
 ) -> None:
     comp = compression.lower()
+    if not shutil.which("mksquashfs"):
+        logger.info("mksquashfs not found on the host; packing the SquashFS in a container")
+        _run_mksquashfs_in_container(rootfs_dir, output_path, comp)
+        return
     try:
         subprocess.run(
             ["mksquashfs", rootfs_dir, output_path, "-noappend", "-comp", comp],
@@ -59,8 +69,6 @@ def _run_mksquashfs(
             text=True,
             timeout=3600,
         )
-    except FileNotFoundError as exc:
-        raise RuntimeError("mksquashfs not found. Install squashfs-tools (e.g. apt install squashfs-tools).") from exc
     except subprocess.CalledProcessError as exc:
         err = (exc.stderr or "") + (exc.stdout or "")
         raise RuntimeError(
@@ -68,6 +76,31 @@ def _run_mksquashfs(
             "Install a squashfs-tools build that supports this compressor, or set squashfs_compression to one your mksquashfs supports.\n"
             f"{err}"
         ) from exc
+
+
+def _run_mksquashfs_in_container(rootfs_dir: str, output_path: str, comp: str) -> None:
+    out_path = os.path.abspath(output_path)
+    out_dir = os.path.dirname(out_path)
+    name = os.path.basename(out_path)
+    os.makedirs(out_dir, exist_ok=True)
+    script = (
+        "set -e && "
+        "apk add --no-cache squashfs-tools >/dev/null 2>&1 && "
+        f"mksquashfs /rootfs /out/{name} -noappend -comp {comp}"
+    )
+    cmd = get_container_runtime_command() + [
+        "run",
+        "--rm",
+        "-v",
+        f"{os.path.abspath(rootfs_dir)}:/rootfs:ro",
+        "-v",
+        f"{out_dir}:/out",
+        _MKSQUASHFS_IMAGE,
+        "sh",
+        "-c",
+        script,
+    ]
+    run_expect_zero(cmd, timeout=3600, err_prefix=f"mksquashfs in a container failed (compression={comp!r})")
 
 
 def _pip_install_target_in_container(
@@ -83,6 +116,8 @@ def _pip_install_target_in_container(
     cmd = get_container_runtime_command() + [
         "run",
         "--rm",
+        "--platform",
+        LAYER_PLATFORM,
         "-v",
         f"{wheel_dir}:/wheels:ro",
         "-v",
@@ -105,37 +140,64 @@ def _pip_install_target_in_container(
     run_expect_zero(cmd, timeout=3600, err_prefix="pip install into layer (container) failed")
 
 
-def _pyflink_home_in_container(python_version: str, pythonpath: str) -> str:
-    pythonpath = os.path.abspath(pythonpath)
-    image = python_slim_image(python_version)
+def _install_python_via_uv(python_version: str, dest: str) -> None:
+    """Put a relocatable CPython (python-build-standalone, installed by uv) into ``dest``."""
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    # cp -RL: bin/python3 is a symlink, and the layer must not depend on the install directory.
+    # uv names the installation: its directory may hold more than one entry (a link for the minor version).
+    script = (
+        f"set -e; export UV_PYTHON_INSTALL_DIR=/tmp/u; uv python install {shlex.quote(python_version)}; "
+        f'src="$(dirname "$(dirname "$(readlink -f "$(uv python find {shlex.quote(python_version)})")")")"; '
+        'for d in bin include lib; do if [ -e "$src/$d" ]; then cp -RL "$src/$d" /dist/; fi; done; '
+        "chmod -R u+rwX /dist"
+    )
     cmd = get_container_runtime_command() + [
         "run",
         "--rm",
-        "-e",
-        "PYTHONPATH=/py",
+        "--platform",
+        LAYER_PLATFORM,
         "-v",
-        f"{pythonpath}:/py",
-        image,
-        "python",
+        f"{dest}:/dist",
+        _UV_IMAGE,
+        "sh",
         "-c",
-        _PYFLINK_HOME_PY,
+        script,
     ]
-    proc = run_expect_zero(
-        cmd,
-        timeout=120,
-        err_prefix="Could not locate pyflink in layer (container)",
-    )
-    return proc.stdout.strip()
+    run_expect_zero(cmd, timeout=900, err_prefix=f"Installing CPython {python_version} with uv failed")
+    if not os.path.isfile(os.path.join(dest, "bin", "python3")):
+        raise RuntimeError("Bundled CPython is missing: no python-dist/bin/python3 after `uv python install`")
 
 
-def build_runtime_squashfs(
-    config: FlytConfig,
-    local_jar_paths: List[str],
-    output_squashfs: str,
-) -> None:
-    """Build rootfs with ``python-runtime/``, ``flink/``, embedded JARs; pack to SquashFS."""
-    require_squashfs_runtime_config(config)
+def _copy_jre_from_temurin(java_version: str, dest: str) -> None:
+    """Copy the JRE of the ``eclipse-temurin:<N>-jre-jammy`` image, the one Flink's own images use, into ``dest``."""
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    image = f"docker.io/library/eclipse-temurin:{java_version}-jre-jammy"
+    script = "set -e && cp -RL /opt/java/openjdk/. /out/ && chmod -R u+rwX /out"
+    cmd = get_container_runtime_command() + [
+        "run",
+        "--rm",
+        "--platform",
+        LAYER_PLATFORM,
+        "-v",
+        f"{dest}:/out",
+        image,
+        "sh",
+        "-c",
+        script,
+    ]
+    run_expect_zero(cmd, timeout=600, err_prefix=f"Copying the Temurin JRE {java_version} from its image failed")
+    if not os.path.isfile(os.path.join(dest, "bin", "java")):
+        raise RuntimeError("Bundled JRE is missing: no java/bin/java after the copy from eclipse-temurin")
+
+
+def build_base_squashfs(config: FlytConfig, output_squashfs: str) -> None:
+    """Build the base layer: ``python-dist/`` (CPython), ``java/`` (JRE), ``python-runtime/`` (PyFlink, with
+    Flink's distribution inside it); pack to SquashFS. A local build, no cluster access."""
     py_ver = (config.runtime_python_version or "").strip()
+    flink_version = config.flink_version.strip()
+    java_version = base_layer_java_version(flink_version)
 
     with tempfile.TemporaryDirectory(prefix="flyt_rootfs_") as tmp:
         root = os.path.join(tmp, "rootfs")
@@ -144,34 +206,22 @@ def build_runtime_squashfs(
         wheels_dir = os.path.join(tmp, "wheels")
         os.makedirs(wheels_dir, exist_ok=True)
 
+        packages = [f"apache-flink=={flink_version}"]
         download_runtime_wheels(
-            config.runtime_python_packages,
+            packages,
             output_dir=wheels_dir,
             python_version=py_ver,
         )
         _pip_install_target_in_container(
             py_ver,
             wheels_dir,
-            config.runtime_python_packages,
+            packages,
             rt_target,
         )
-        container_pyflink = _pyflink_home_in_container(py_ver, rt_target)
-        pyflink_home = os.path.join(rt_target, os.path.relpath(container_pyflink, "/py"))
-        logger.info("PyFlink home (host): %s", pyflink_home)
-        for sub in ("lib", "opt", "plugins", "log", "conf"):
-            src = os.path.join(pyflink_home, sub)
-            dst = os.path.join(root, "flink", sub)
-            if os.path.isdir(src):
-                shutil.copytree(src, dst, dirs_exist_ok=True)
-                logger.info("Copied %s to %s", src, dst)
-            else:
-                logger.debug("Skipped %s (not a directory)", src)
 
-        flink_lib = os.path.join(root, "flink", "lib")
-        os.makedirs(flink_lib, exist_ok=True)
-        for jar in local_jar_paths:
-            base = os.path.basename(jar)
-            shutil.copy2(jar, os.path.join(flink_lib, base))
+        logger.info("Bundling CPython %s and Temurin JRE %s", py_ver, java_version)
+        _install_python_via_uv(py_ver, os.path.join(root, "python-dist"))
+        _copy_jre_from_temurin(java_version, os.path.join(root, "java"))
 
         os.makedirs(os.path.dirname(output_squashfs) or ".", exist_ok=True)
         _run_mksquashfs(root, output_squashfs, config.squashfs_compression)
@@ -187,17 +237,14 @@ def upload_squashfs_layer(
     yt_client: YtClient,
     local_path: str,
     cypress_path: str,
-    *,
-    set_filesystem_attribute: bool = True,
 ) -> None:
-    """Write SquashFS to Cypress; optionally set ``@filesystem`` = ``squashfs``."""
+    """Write SquashFS to Cypress and set ``@filesystem`` = ``squashfs`` (YT needs it to mount the layer)."""
     _ensure_cypress_parent(yt_client, cypress_path)
 
     with open(local_path, "rb") as f:
         yt_client.write_file(cypress_path, f)
 
-    if set_filesystem_attribute:
-        _set_filesystem_squashfs(yt_client, cypress_path)
+    _set_filesystem_squashfs(yt_client, cypress_path)
 
 
 def _build_unsquashfs_binary_docker(output_path: str) -> None:
@@ -220,9 +267,11 @@ def _build_unsquashfs_binary_docker(output_path: str) -> None:
     cmd = rt + [
         "run",
         "--rm",
+        "--platform",
+        LAYER_PLATFORM,
         "-v",
         f"{out_dir}:/out",
-        "docker.io/library/alpine:3.19",
+        _MKSQUASHFS_IMAGE,
         "sh",
         "-c",
         build_script,
@@ -236,13 +285,16 @@ def _build_unsquashfs_binary_docker(output_path: str) -> None:
         raise RuntimeError("Could not build flyt_unsquashfs helper: output binary missing after container build")
 
 
+def unsquashfs_tool_path(config: FlytConfig) -> str:
+    """Cypress path of the unsquashfs helper: next to the base layer it unpacks."""
+    return f"{config.squashfs_layer_dirs['base']}/flyt_unsquashfs"
+
+
 def ensure_unsquashfs_tool_remote(yt_client: YtClient, config: FlytConfig) -> str:
-    prefix = (config.squashfs_tools_cache_prefix or "").strip() or "//tmp/flyt_squashfs_tools"
-    prefix = prefix.rstrip("/")
-    remote_path = f"{prefix}/flyt_unsquashfs"
+    remote_path = unsquashfs_tool_path(config)
 
     if yt_client.exists(remote_path):
-        logger.info("Using cached unsquashfs helper at %s", remote_path)
+        logger.info("Using the unsquashfs helper at %s", remote_path)
         return remote_path
 
     logger.info("Building and uploading unsquashfs helper to %s", remote_path)
@@ -261,39 +313,32 @@ def _set_filesystem_squashfs(yt_client: YtClient, cypress_path: str) -> None:
     yt_client.set(cypress_path + "/@filesystem", "squashfs")
 
 
-def ensure_runtime_layer(
-    yt_client: YtClient,
-    config: FlytConfig,
-    flink_lib_jar_yt_paths: List[str],
-    *,
-    force_rebuild: bool = False,
-) -> str:
-    """Return Cypress path to the runtime layer (build and upload if missing)."""
-    h = compute_layer_hash(config, flink_lib_jar_yt_paths)
-    prefix = config.squashfs_layer_cache_prefix.strip() or "//tmp/flyt_squashfs_layers"
-    prefix = prefix.rstrip("/")
-    remote_path = f"{prefix}/runtime-{h}.squashfs"
+def ensure_base_layer(yt_client: YtClient, config: FlytConfig, *, force_rebuild: bool = False) -> str:
+    """Return the Cypress path of the base layer (build and upload if missing)."""
+    remote_path = base_layer_path(config)
 
     if yt_client.exists(remote_path):
         if not force_rebuild:
             logger.info("Using existing SquashFS layer at %s", remote_path)
             return remote_path
-        logger.info("Removing cached SquashFS layer at %s (force rebuild)", remote_path)
-        yt_client.remove(remote_path, force=True)
+        logger.info("Rebuilding the SquashFS layer at %s", remote_path)
 
-    logger.info("Building SquashFS runtime layer (hash=%s)...", h)
+    logger.info("Building the base SquashFS layer...")
     with tempfile.TemporaryDirectory(prefix="flyt_squashfs_") as tmp:
-        jar_dir = os.path.join(tmp, "jars")
-        local_jars = download_flink_lib_jars(yt_client, flink_lib_jar_yt_paths, jar_dir)
-        out_local = os.path.join(tmp, "runtime.squashfs")
-        build_runtime_squashfs(config, local_jars, out_local)
-        set_fs = config.squashfs_layer_delivery == "layer_paths"
-        upload_squashfs_layer(
-            yt_client,
-            out_local,
-            remote_path,
-            set_filesystem_attribute=set_fs,
-        )
+        out_local = os.path.join(tmp, "base.squashfs")
+        build_base_squashfs(config, out_local)
+        upload_squashfs_layer(yt_client, out_local, remote_path)
 
     logger.info("Uploaded SquashFS layer to %s", remote_path)
     return remote_path
+
+
+def squashfs_layer_paths(yt_client: YtClient, config: FlytConfig) -> List[str]:
+    """Cypress paths of the profile's SquashFS layers, bottom layer first; they must be on the cluster."""
+    layers: List[str] = []
+    if not config.pre_built_layer_paths:
+        layers.append(base_layer_path(config))
+    for path in layers:
+        if not yt_client.exists(path):
+            raise LayerNotFoundError(f"SquashFS layer {path} is not on the cluster. Build it with `flyt build-layer`.")
+    return layers

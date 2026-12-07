@@ -3,7 +3,9 @@
 import hashlib
 from unittest.mock import MagicMock
 
+from ytsaurus_flyt import wheel_utils
 from ytsaurus_flyt.wheel_utils import (
+    build_wheel,
     dedupe_file_paths_by_basename,
     upload_wheel,
 )
@@ -51,3 +53,19 @@ def test_upload_wheel_cache_hit_skips_write(tmp_path):
     with upload_wheel(yt, str(wheel), "//cache/p") as remote:
         assert "wheels/" in remote
     yt.write_file.assert_not_called()
+
+
+def test_build_wheel_fixes_file_times_unless_the_caller_set_them(monkeypatch, tmp_path):
+    seen = []
+
+    def fake_run(command, timeout, env=None):
+        seen.append(env["SOURCE_DATE_EPOCH"])
+        (tmp_path / "svc-1.0-py3-none-any.whl").write_bytes(b"w")
+        return MagicMock(stdout="", stderr="")
+
+    monkeypatch.setattr(wheel_utils, "_run_command", fake_run)
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    assert build_wheel("src", str(tmp_path)).endswith("svc-1.0-py3-none-any.whl")
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1700000000")
+    build_wheel("src", str(tmp_path))
+    assert seen == ["315532800", "1700000000"]
