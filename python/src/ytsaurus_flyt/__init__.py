@@ -3,10 +3,6 @@
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
-from ytsaurus_flyt.application import ApplicationCluster, ApplicationResources
-from ytsaurus_flyt.config import ClusterMode, FlytConfig
-from ytsaurus_flyt.models import OperationParams
-
 __all__ = [
     "FlytConfig",
     "ClusterMode",
@@ -30,8 +26,13 @@ except PackageNotFoundError:
 
 
 def __getattr__(name):
-    """Lazy imports for modules that depend on the YTsaurus client."""
+    """Lazy imports: flyt's in-job scripts import this package without the YTsaurus client and the CLI's dependencies."""
     _lazy = {
+        "FlytConfig": "ytsaurus_flyt.config",
+        "ClusterMode": "ytsaurus_flyt.config",
+        "ApplicationCluster": "ytsaurus_flyt.application",
+        "ApplicationResources": "ytsaurus_flyt.application",
+        "OperationParams": "ytsaurus_flyt.models",
         "launch_vanilla_job": "ytsaurus_flyt.launcher",
         "build_vanilla_operation_spec": "ytsaurus_flyt.spec",
         "ensure_base_layer": "ytsaurus_flyt.layer_builder",
