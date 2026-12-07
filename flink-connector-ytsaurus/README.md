@@ -958,7 +958,7 @@ encoder's trailing semicolon.
 
 ### Partitioning
 
-Declare `DISTRIBUTED BY` to route rows by key, like the Kafka sink routes keyed records:
+Declare `DISTRIBUTED BY` to route rows by key:
 
 ```sql
 CREATE TABLE orders_queue (
@@ -977,7 +977,7 @@ WITH (
 
 Each row goes to tablet `(murmur2(key) & 0x7fffffff) % tablet_count`. Here `key` is the
 UTF-8 encoding of the key values joined with `|`, for example `7|order-42`, and `murmur2`
-is the hash function of the Kafka producer. A null value is written as `null`. Rows with
+is 32-bit MurmurHash2 with seed `0x9747b28c`. A null value is written as `null`. Rows with
 equal keys go to the same tablet from any sink subtask, and `INT` and `BIGINT` values
 select the same tablet. Key columns must be integer, `BOOLEAN`, or `CHAR`/`VARCHAR`. In
 `COLUMN` mode they refer to the Flink schema of the message.
