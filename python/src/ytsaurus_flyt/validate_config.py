@@ -119,6 +119,9 @@ def validate_flyt_config(
                 rows.append(
                     ("base layer", on_cluster, path if on_cluster else f"{path} is missing: flyt build-layer base")
                 )
+            for path in config.pre_built_layer_paths:
+                if not yt_client.exists(path):
+                    rows.append(("base layer", False, f"{path} of pre_built_layer_paths is missing"))
         except Exception as e:
             rows.append(("YT connectivity", False, str(e)))
 
