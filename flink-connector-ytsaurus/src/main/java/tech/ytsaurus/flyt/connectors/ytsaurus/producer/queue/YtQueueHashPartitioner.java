@@ -59,7 +59,6 @@ public final class YtQueueHashPartitioner implements Serializable {
     }
 
     ToIntFunction<RowData> createRouter(RowType rowType, long tabletCount) {
-        validate(rowType);
         if (tabletCount <= 0 || tabletCount > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Unsupported queue tablet count " + tabletCount);
         }
