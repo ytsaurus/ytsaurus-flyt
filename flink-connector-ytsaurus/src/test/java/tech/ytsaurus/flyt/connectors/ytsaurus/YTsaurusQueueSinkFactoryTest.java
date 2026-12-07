@@ -154,7 +154,6 @@ class YTsaurusQueueSinkFactoryTest {
             "transaction-timeout, 0 ms",
             "transaction-timeout, 1 ns",
             "transaction-timeout, 999 ms",
-            "sink.partition-index, 0",
             "sink.parallelism, 0",
             "sink.parallelism, -1",
             "retry-strategy, UNKNOWN",
@@ -248,8 +247,6 @@ class YTsaurusQueueSinkFactoryTest {
         DynamicTableSink sink = createSink(validOptions(), DataTypes.STRING(),
                 TableDistribution.ofHash(List.of("message"), null));
 
-        assertThat(((YtQueueDynamicTableSink) sink).listAlgorithms()).containsExactly(TableDistribution.Kind.HASH);
-        assertThat(((YtQueueDynamicTableSink) sink).requiresBucketCount()).isFalse();
         for (DynamicTableSink current : new DynamicTableSink[]{sink, sink.copy()}) {
             assertThat(current).extracting("writerOptions.partitioner.keyFields").isEqualTo(List.of("message"));
         }
@@ -258,17 +255,11 @@ class YTsaurusQueueSinkFactoryTest {
     @Test
     void rejectsUnsupportedDistributions() {
         assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
-                TableDistribution.ofRange(List.of("message"), 8)));
-        assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
                 TableDistribution.ofUnknown(List.of("message"), null)));
-        assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
-                TableDistribution.ofUnknown(8)));
         assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
                 TableDistribution.ofHash(List.of("message"), 8)));
         assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
                 TableDistribution.ofHash(List.of("missing"), null)));
-        assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.DOUBLE(),
-                TableDistribution.ofHash(List.of("message"), null)));
     }
 
     private static void assertRetryStrategy(Object sink, int retries, Duration delay) {

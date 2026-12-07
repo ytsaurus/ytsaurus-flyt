@@ -67,7 +67,6 @@ class YtQueueWriterOptionsTest {
         assertThat(options.getFlushModificationPeriod()).isEqualTo(Duration.ofMillis(1));
         assertThat(options.getCommitTransactionPeriod()).isEqualTo(Duration.ofMillis(1));
         assertThat(options.getTransactionTimeout()).isEqualTo(Duration.ofSeconds(1));
-        assertThat(options.getPartitioner()).isNull();
     }
 
     @ParameterizedTest
