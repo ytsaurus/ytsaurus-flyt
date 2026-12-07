@@ -976,11 +976,10 @@ WITH (
 ```
 
 Each row goes to tablet `(murmur2(key) & 0x7fffffff) % tablet_count`. Here `key` is the
-UTF-8 encoding of the key values joined with `|`, for example `7|order-42`, and `murmur2`
-is 32-bit MurmurHash2 with seed `0x9747b28c`. A null value is written as `null`. Rows with
-equal keys go to the same tablet from any sink subtask, and `INT` and `BIGINT` values
-select the same tablet. Key columns must be integer, `BOOLEAN`, or `CHAR`/`VARCHAR`. In
-`COLUMN` mode they refer to the Flink schema of the message.
+UTF-8 encoding of the key values joined with `|`, for example `7|order-42`. A null value is
+written as `null`. Rows with equal keys go to the same tablet from any sink subtask, and
+`INT` and `BIGINT` values select the same tablet. Key columns must be integer, `BOOLEAN`,
+or `CHAR`/`VARCHAR`. In `COLUMN` mode they refer to the Flink schema of the message.
 
 Only `DISTRIBUTED BY HASH(...)` is supported. The number of buckets is always the queue
 tablet count, read when the writer starts, so `INTO n BUCKETS` is rejected. Resharding the
