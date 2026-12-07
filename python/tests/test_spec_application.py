@@ -213,7 +213,10 @@ def test_application_jobmanager_takes_python_executables_from_the_config():
     jm_cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
     assert "-pyexec" not in jm_cmd and "-pyclientexec" not in jm_cmd
     # the job writes its interpreter into config.yaml unless the user's configuration names one
-    assert 'echo "$_key: $PYTHON_BIN" >> "$FLINK_CONF_DIR/config.yaml"' in jm_cmd
+    assert 'echo "python.client.executable: $PYTHON_BIN" >> "$FLINK_CONF_DIR/config.yaml"' in jm_cmd
+    # a CPython of the sandbox goes to the TaskManagers by its name: they have other sandboxes
+    assert 'case "$PYTHON_BIN" in "$ROOT_DIR"/*) _python="$(basename "$PYTHON_BIN")" ;; esac' in jm_cmd
+    assert 'echo "python.executable: $_python" >> "$FLINK_CONF_DIR/config.yaml"' in jm_cmd
 
 
 def test_pre_built_base_runs_the_system_python_of_the_profile_version():

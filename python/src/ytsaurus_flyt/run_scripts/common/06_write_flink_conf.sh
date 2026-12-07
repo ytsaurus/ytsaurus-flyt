@@ -7,8 +7,14 @@ cat > "$FLINK_CONF_DIR/config.yaml" <<'FLYT_FLINK_CONF_EOF'
 {flink_conf_yaml}
 FLYT_FLINK_CONF_EOF
 # The interpreter's path is known only here: a bundled CPython lives in the sandbox.
-for _key in python.executable python.client.executable; do
-    grep -q "^$_key:" "$FLINK_CONF_DIR/config.yaml" || echo "$_key: $PYTHON_BIN" >> "$FLINK_CONF_DIR/config.yaml"
-done
+grep -q "^python.client.executable:" "$FLINK_CONF_DIR/config.yaml" \
+    || echo "python.client.executable: $PYTHON_BIN" >> "$FLINK_CONF_DIR/config.yaml"
+# python.executable travels to the TaskManagers with the job, and their sandboxes are other directories:
+# a CPython of the sandbox goes by its name, which PATH resolves in every job (02_prepare_flink_home.sh).
+_python="$PYTHON_BIN"
+case "$PYTHON_BIN" in "$ROOT_DIR"/*) _python="$(basename "$PYTHON_BIN")" ;; esac
+grep -q "^python.executable:" "$FLINK_CONF_DIR/config.yaml" \
+    || echo "python.executable: $_python" >> "$FLINK_CONF_DIR/config.yaml"
+unset _python
 echo "Flink configuration ($FLINK_CONF_DIR/config.yaml):" 1>&2
 cat "$FLINK_CONF_DIR/config.yaml" 1>&2
