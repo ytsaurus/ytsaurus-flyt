@@ -460,13 +460,7 @@ class YtQueueSinkWriterTest {
     }
 
     @Test
-    void rejectsUnknownRowFieldsAndMismatchedBucketCount() {
-        YtQueueSinkWriter wrongBuckets = newWriter(YtQueueWriteMode.ROW, ysonSerializer(),
-                options(1, 0, new YtQueueHashPartitioner(List.of("id"), 3)));
-        IllegalArgumentException failure =
-                assertThrows(IllegalArgumentException.class, () -> wrongBuckets.open(serializationContext, metrics));
-        assertThat(failure).hasMessageContaining("tablet count 2");
-
+    void rejectsUnknownRowFields() {
         TableSchema schema = TableSchema.builder().addValue("id", ColumnValueType.INT64).build();
         when(client.getNode(any(GetNode.class)))
                 .thenReturn(CompletableFuture.completedFuture(queueMetadata(schema, true, false)));

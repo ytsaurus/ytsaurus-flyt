@@ -26,7 +26,6 @@ import org.apache.flink.util.function.SerializableSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -244,18 +243,15 @@ class YTsaurusQueueSinkFactoryTest {
         assertThat(createSink(options, DataTypes.DECIMAL(12, 2))).isInstanceOf(YtQueueDynamicTableSink.class);
     }
 
-    @ParameterizedTest
-    @EnumSource(value = TableDistribution.Kind.class, names = {"HASH", "UNKNOWN"})
-    void createsHashPartitionerFromDistribution(TableDistribution.Kind kind) {
+    @Test
+    void createsHashPartitionerFromDistribution() {
         DynamicTableSink sink = createSink(validOptions(), DataTypes.STRING(),
-                TableDistribution.of(kind, 8, List.of("message")));
+                TableDistribution.ofHash(List.of("message"), null));
 
-        assertThat(((YtQueueDynamicTableSink) sink).listAlgorithms())
-                .containsExactlyInAnyOrder(TableDistribution.Kind.HASH, TableDistribution.Kind.UNKNOWN);
+        assertThat(((YtQueueDynamicTableSink) sink).listAlgorithms()).containsExactly(TableDistribution.Kind.HASH);
         assertThat(((YtQueueDynamicTableSink) sink).requiresBucketCount()).isFalse();
         for (DynamicTableSink current : new DynamicTableSink[]{sink, sink.copy()}) {
             assertThat(current).extracting("writerOptions.partitioner.keyFields").isEqualTo(List.of("message"));
-            assertThat(current).extracting("writerOptions.partitioner.bucketCount").isEqualTo(8);
         }
     }
 
@@ -264,7 +260,11 @@ class YTsaurusQueueSinkFactoryTest {
         assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
                 TableDistribution.ofRange(List.of("message"), 8)));
         assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
+                TableDistribution.ofUnknown(List.of("message"), null)));
+        assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
                 TableDistribution.ofUnknown(8)));
+        assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
+                TableDistribution.ofHash(List.of("message"), 8)));
         assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.STRING(),
                 TableDistribution.ofHash(List.of("missing"), null)));
         assertThrows(ValidationException.class, () -> createSink(validOptions(), DataTypes.DOUBLE(),

@@ -234,15 +234,15 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
             return null;
         }
         TableDistribution value = distribution.get();
-        if (value.getKind() == TableDistribution.Kind.RANGE) {
-            throw new ValidationException("The 'ytsaurus-queue' sink supports only HASH distribution");
+        if (value.getKind() != TableDistribution.Kind.HASH) {
+            throw new ValidationException("The 'ytsaurus-queue' sink supports only DISTRIBUTED BY HASH(...)");
         }
-        if (value.getBucketKeys().isEmpty()) {
-            throw new ValidationException("The 'ytsaurus-queue' sink requires bucket keys in DISTRIBUTED BY");
+        if (value.getBucketCount().isPresent()) {
+            throw new ValidationException("The 'ytsaurus-queue' sink does not support INTO n BUCKETS; " +
+                    "the bucket count is the queue tablet count");
         }
         try {
-            YtQueueHashPartitioner partitioner =
-                    new YtQueueHashPartitioner(value.getBucketKeys(), value.getBucketCount().orElse(null));
+            YtQueueHashPartitioner partitioner = new YtQueueHashPartitioner(value.getBucketKeys());
             partitioner.validate(rowType);
             return partitioner;
         } catch (IllegalArgumentException e) {

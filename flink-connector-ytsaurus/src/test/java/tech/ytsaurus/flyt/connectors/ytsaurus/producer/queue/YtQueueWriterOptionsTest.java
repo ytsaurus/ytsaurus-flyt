@@ -1,7 +1,6 @@
 package tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.stream.Stream;
 
 import org.apache.flink.util.InstantiationUtil;
@@ -19,7 +18,7 @@ class YtQueueWriterOptionsTest {
     void keepsLimitsPeriodsAndPartitionerAfterSerialization(long flushSeconds, long commitSeconds) throws Exception {
         YtQueueWriterOptions options = new YtQueueWriterOptions(
                 20, 80, Duration.ofSeconds(flushSeconds), Duration.ofSeconds(commitSeconds), Duration.ofSeconds(7),
-                new YtQueueHashPartitioner(List.of("tenant_id", "order_id"), 8));
+                YtQueueHashPartitioner.of("tenant_id", "order_id"));
 
         YtQueueWriterOptions restored = InstantiationUtil.clone(options, getClass().getClassLoader());
 
@@ -29,7 +28,6 @@ class YtQueueWriterOptionsTest {
         assertThat(restored.getCommitTransactionPeriod()).isEqualTo(Duration.ofSeconds(commitSeconds));
         assertThat(restored.getTransactionTimeout()).isEqualTo(Duration.ofSeconds(7));
         assertThat(restored.getPartitioner().getKeyFields()).containsExactly("tenant_id", "order_id");
-        assertThat(restored.getPartitioner().getBucketCount()).isEqualTo(8);
     }
 
     @ParameterizedTest

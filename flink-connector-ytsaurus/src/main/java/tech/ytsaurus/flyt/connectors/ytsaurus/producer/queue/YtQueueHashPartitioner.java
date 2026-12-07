@@ -7,8 +7,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.ToIntFunction;
 
-import javax.annotation.Nullable;
-
 import lombok.Getter;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.LogicalType;
@@ -29,14 +27,9 @@ public final class YtQueueHashPartitioner implements Serializable {
     private static final char DELIMITER = '|';
 
     private final List<String> keyFields;
-    @Nullable
-    private final Integer bucketCount;
 
-    /**
-     * @param keyFields   fields whose values select the tablet
-     * @param bucketCount expected queue tablet count; {@code null} accepts the current tablet count
-     */
-    public YtQueueHashPartitioner(List<String> keyFields, @Nullable Integer bucketCount) {
+    /** @param keyFields fields whose values select the tablet */
+    public YtQueueHashPartitioner(List<String> keyFields) {
         Objects.requireNonNull(keyFields, "Key fields must not be null");
         if (keyFields.isEmpty()) {
             throw new IllegalArgumentException("Hash partitioning requires at least one key field");
@@ -44,15 +37,11 @@ public final class YtQueueHashPartitioner implements Serializable {
         if (new HashSet<>(keyFields).size() != keyFields.size()) {
             throw new IllegalArgumentException("Hash partitioning key fields must be distinct: " + keyFields);
         }
-        if (bucketCount != null && bucketCount <= 0) {
-            throw new IllegalArgumentException("Bucket count must be greater than zero");
-        }
         this.keyFields = List.copyOf(keyFields);
-        this.bucketCount = bucketCount;
     }
 
     public static YtQueueHashPartitioner of(String... keyFields) {
-        return new YtQueueHashPartitioner(List.of(keyFields), null);
+        return new YtQueueHashPartitioner(List.of(keyFields));
     }
 
     /** Checks that the key fields exist in {@code rowType} and have supported types. */
@@ -72,10 +61,6 @@ public final class YtQueueHashPartitioner implements Serializable {
 
     ToIntFunction<RowData> createRouter(RowType rowType, long tabletCount) {
         validate(rowType);
-        if (bucketCount != null && bucketCount != tabletCount) {
-            throw new IllegalArgumentException("Declared bucket count " + bucketCount +
-                    " does not match queue tablet count " + tabletCount);
-        }
         if (tabletCount <= 0 || tabletCount > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Unsupported queue tablet count " + tabletCount);
         }

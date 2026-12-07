@@ -982,11 +982,11 @@ equal keys go to the same tablet from any sink subtask, and `INT` and `BIGINT` v
 select the same tablet. Key columns must be integer, `BOOLEAN`, or `CHAR`/`VARCHAR`. In
 `COLUMN` mode they refer to the Flink schema of the message.
 
-`DISTRIBUTED BY (...)` without an algorithm also uses hash partitioning. `INTO n BUCKETS`
-is optional; the writer fails at startup unless `n` equals the queue tablet count. The
-tablet count is read when the writer starts. Resharding the queue requires unmounting it,
-which fails running writers; after a restart keys are routed by the new tablet count, so
-rows of one key written before and after resharding can be in different tablets.
+Only `DISTRIBUTED BY HASH(...)` is supported. The number of buckets is always the queue
+tablet count, read when the writer starts, so `INTO n BUCKETS` is rejected. Resharding the
+queue requires unmounting it, which fails running writers; after a restart keys are routed
+by the new tablet count, so rows of one key written before and after resharding can be in
+different tablets.
 
 Routing does not order rows across sink subtasks: a tablet stores rows in transaction
 commit order. To keep the input order of a key, its rows must reach the sink through one

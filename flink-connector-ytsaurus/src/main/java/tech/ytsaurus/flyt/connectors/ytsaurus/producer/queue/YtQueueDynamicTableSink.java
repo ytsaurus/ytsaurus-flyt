@@ -1,6 +1,5 @@
 package tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue;
 
-import java.util.EnumSet;
 import java.util.Set;
 
 import javax.annotation.Nullable;
@@ -58,10 +57,9 @@ public class YtQueueDynamicTableSink implements DynamicTableSink, SupportsBucket
         return SinkV2Provider.of(sink, parallelism);
     }
 
-    /** {@code DISTRIBUTED BY (...)} without an algorithm also uses hash partitioning. */
     @Override
     public Set<TableDistribution.Kind> listAlgorithms() {
-        return EnumSet.of(TableDistribution.Kind.HASH, TableDistribution.Kind.UNKNOWN);
+        return Set.of(TableDistribution.Kind.HASH);
     }
 
     @Override

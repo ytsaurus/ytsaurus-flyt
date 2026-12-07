@@ -59,7 +59,7 @@ class YtQueueHashPartitionerTest {
 
         assertThat(router.applyAsInt(row(7L, "order-42", "paid"))).isEqualTo(created);
         ToIntFunction<RowData> intRouter =
-                new YtQueueHashPartitioner(List.of("small_tenant_id", "order_id"), null).createRouter(ROW_TYPE, 8);
+                YtQueueHashPartitioner.of("small_tenant_id", "order_id").createRouter(ROW_TYPE, 8);
         GenericRowData intKey = row(0L, "order-42", "created");
         intKey.setField(3, 7);
         assertThat(intRouter.applyAsInt(intKey)).isEqualTo(created);
@@ -76,20 +76,16 @@ class YtQueueHashPartitionerTest {
     }
 
     @Test
-    void acceptsMatchingBucketCountAndSurvivesSerialization() throws Exception {
-        YtQueueHashPartitioner restored = InstantiationUtil.clone(
-                new YtQueueHashPartitioner(List.of("tenant_id", "order_id"), 8), getClass().getClassLoader());
+    void survivesSerialization() throws Exception {
+        YtQueueHashPartitioner restored = InstantiationUtil.clone(BY_ORDER, getClass().getClassLoader());
 
         assertThat(restored.createRouter(ROW_TYPE, 8).applyAsInt(row(7L, "заказ-42", "created"))).isEqualTo(3);
-        assertThat(assertThrows(IllegalArgumentException.class, () -> restored.createRouter(ROW_TYPE, 4)))
-                .hasMessageContaining("bucket count 8").hasMessageContaining("tablet count 4");
     }
 
     @Test
     void rejectsInvalidKeys() {
-        assertThrows(IllegalArgumentException.class, () -> new YtQueueHashPartitioner(List.of(), null));
+        assertThrows(IllegalArgumentException.class, () -> new YtQueueHashPartitioner(List.of()));
         assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("order_id", "order_id"));
-        assertThrows(IllegalArgumentException.class, () -> new YtQueueHashPartitioner(List.of("order_id"), 0));
         assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("missing").validate(ROW_TYPE));
         assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("amount").validate(ROW_TYPE));
         assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("raw").validate(ROW_TYPE));
