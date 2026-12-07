@@ -1,5 +1,5 @@
 group = "tech.ytsaurus.flyt.locks.api"
-version = "1.0.0"
+version = "2.0.0"
 
 dependencies {
     compileOnly("org.apache.flink:flink-core:2.3.0")

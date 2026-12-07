@@ -1,5 +1,5 @@
 group = "tech.ytsaurus.flyt.formats.yson"
-version = "1.1.0"
+version = "2.0.0"
 
 plugins {
     id("java-library")

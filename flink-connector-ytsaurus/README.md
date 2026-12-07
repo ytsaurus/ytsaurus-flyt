@@ -955,8 +955,9 @@ Payloads are uncompressed. To read them back, configure the source with
 `scan.read-mode = 'COLUMN'`, `scan.value-column = 'payload'`, and the same format.
 Read and write mode options are independent.
 
-For YSON payloads, the reader needs `flink-yson` 1.1.1 or newer to accept the
-encoder's trailing semicolon.
+For YSON payloads, the reader must accept the encoder's trailing semicolon.
+On the `1.x` line this requires `flink-yson` 1.1.1 or newer. The `2.0.0` build
+uses the same decoder as `1.1.0`.
 
 ### Partitioning
 

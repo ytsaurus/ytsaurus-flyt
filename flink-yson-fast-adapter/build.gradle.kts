@@ -1,5 +1,5 @@
 group = "tech.ytsaurus.flyt.formats.yson.adapter"
-version = "1.0.4"
+version = "2.0.0"
 
 dependencies {
     compileOnly("tech.ytsaurus:yson-tree:1.2.12")
