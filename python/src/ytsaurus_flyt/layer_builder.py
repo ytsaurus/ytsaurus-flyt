@@ -145,9 +145,10 @@ def _install_python_via_uv(python_version: str, dest: str) -> None:
     dest = os.path.abspath(dest)
     os.makedirs(dest, exist_ok=True)
     # cp -RL: bin/python3 is a symlink, and the layer must not depend on the install directory.
+    # uv names the installation: its directory may hold more than one entry (a link for the minor version).
     script = (
-        f"set -e; uv python install --install-dir /tmp/u {shlex.quote(python_version)}; "
-        'src="$(echo /tmp/u/*)"; '
+        f"set -e; export UV_PYTHON_INSTALL_DIR=/tmp/u; uv python install {shlex.quote(python_version)}; "
+        f'src="$(dirname "$(dirname "$(readlink -f "$(uv python find {shlex.quote(python_version)})")")")"; '
         'for d in bin include lib; do if [ -e "$src/$d" ]; then cp -RL "$src/$d" /dist/; fi; done; '
         "chmod -R u+rwX /dist"
     )
