@@ -958,7 +958,7 @@ encoder's trailing semicolon.
 
 ### Partitioning
 
-Declare `DISTRIBUTED BY` to route rows by key:
+Declare `DISTRIBUTED BY HASH(...)` to route rows by key:
 
 ```sql
 CREATE TABLE orders_queue (
@@ -975,25 +975,15 @@ WITH (
 );
 ```
 
-Each row goes to tablet `(murmur2(key) & 0x7fffffff) % tablet_count`. Here `key` is the
-UTF-8 encoding of the key values joined with `|`, for example `7|order-42`. A null value is
-written as `null`. Rows with equal keys go to the same tablet from any sink subtask, and
-`INT` and `BIGINT` values select the same tablet. Key columns must be integer, `BOOLEAN`,
-or `CHAR`/`VARCHAR`. In `COLUMN` mode they refer to the Flink schema of the message.
+Rows with equal keys go to tablet `(murmur2(key) & 0x7fffffff) % tablet_count`, where `key`
+is the key values joined with `|`, for example `7|order-42`. Key columns must be integer,
+`BOOLEAN`, or `CHAR`/`VARCHAR`. `INTO n BUCKETS` is not supported: the bucket count is the
+queue tablet count.
 
-Only `DISTRIBUTED BY HASH(...)` is supported. The number of buckets is always the queue
-tablet count, read when the writer starts, so `INTO n BUCKETS` is rejected. Resharding the
-queue requires unmounting it, which fails running writers; after a restart keys are routed
-by the new tablet count, so rows of one key written before and after resharding can be in
-different tablets.
+Flink does not shuffle rows by `DISTRIBUTED BY`. To keep the order of a key, send its rows
+to one sink subtask, for example with `keyBy`.
 
-Routing does not order rows across sink subtasks: a tablet stores rows in transaction
-commit order. To keep the input order of a key, its rows must reach the sink through one
-subtask, for example via `keyBy` on the key fields in the DataStream API. Flink 1.20 does
-not shuffle rows by the `DISTRIBUTED BY` columns before the sink. Within one subtask, see
-the ordering note in [Delivery and buffering](#delivery-and-buffering).
-
-In the DataStream API, pass the partitioner in the writer options of `YtQueueSink`:
+In the DataStream API, pass the partitioner in `YtQueueWriterOptions`:
 
 ```java
 YtQueueWriterOptions options = new YtQueueWriterOptions(
@@ -1021,11 +1011,6 @@ replays the uncommitted rows in a new transaction. If the previous commit succee
 its response was lost, this replay can produce duplicates. `NO_RETRY` disables these
 commit retries. Errors before commit or after retries are exhausted fail the task
 instead of discarding rows.
-
-Without `DISTRIBUTED BY`, YTsaurus chooses a mounted tablet. Multiple sink subtasks can
-append concurrently; there is no global ordering guarantee. Even with one subtask and
-hash partitioning, asynchronous modification batches within a transaction can be
-appended in a different order. Keep the queue schema and tablet layout unchanged while the job is running.
 
 The writer retains buffered and uncommitted rows in memory. Both row limits must
 be positive, and their sum must not exceed `100000`. These limits count rows, so

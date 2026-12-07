@@ -83,12 +83,13 @@ class YtQueueHashPartitionerTest {
     }
 
     @Test
-    void rejectsInvalidKeys() {
+    void rejectsInvalidKeysAndTabletCount() {
         assertThrows(IllegalArgumentException.class, () -> new YtQueueHashPartitioner(List.of()));
         assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("order_id", "order_id"));
         assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("missing").validate(ROW_TYPE));
         assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("amount").validate(ROW_TYPE));
         assertThrows(IllegalArgumentException.class, () -> YtQueueHashPartitioner.of("raw").validate(ROW_TYPE));
+        assertThrows(IllegalArgumentException.class, () -> BY_ORDER.createRouter(ROW_TYPE, 0));
     }
 
     private static GenericRowData row(long tenantId, String orderId, String payload) {

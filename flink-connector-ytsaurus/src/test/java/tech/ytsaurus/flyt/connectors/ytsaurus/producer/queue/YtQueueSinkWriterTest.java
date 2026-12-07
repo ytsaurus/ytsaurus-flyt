@@ -167,8 +167,7 @@ class YtQueueSinkWriterTest {
         assertThat(records.get(0).getLong("id")).isEqualTo(1);
         assertThat(records.get(0).getString("name")).isEqualTo("first");
         assertThat(records.get(1).getLong("id")).isEqualTo(2);
-        assertThat(records).allSatisfy(value -> assertThat(value.getLong("$tablet_index"))
-                .isEqualTo(expectedTablet(value.getLong("id"))));
+        assertThat(records).extracting(value -> value.getLong("$tablet_index")).containsExactly(1L, 0L);
         verify(transaction).commit();
         sink.flush(true);
         verify(transaction).commit();
@@ -270,8 +269,7 @@ class YtQueueSinkWriterTest {
         assertThat(replayedRows).extracting(value -> value.getLong("id")).containsExactly(1L, 2L, 3L);
         assertThat(replayedRows).extracting(value -> value.getString("name"))
                 .containsExactly("first", "second", "third");
-        assertThat(replayedRows).allSatisfy(value -> assertThat(value.getLong("$tablet_index"))
-                .isEqualTo(expectedTablet(value.getLong("id"))));
+        assertThat(replayedRows).extracting(value -> value.getLong("$tablet_index")).containsExactly(1L, 0L, 1L);
         assertThat(gauges.get("sumFailedRows").getValue()).isEqualTo(3L);
         assertThat(gauges.get("sumCommittedRows").getValue()).isEqualTo(3L);
 
@@ -643,10 +641,6 @@ class YtQueueSinkWriterTest {
         Duration interval = Duration.ofMillis(intervalMillis);
         return new YtQueueWriterOptions(
                 modificationLimit, transactionLimit, interval, interval, Duration.ofSeconds(5), partitioner);
-    }
-
-    private static long expectedTablet(long id) {
-        return BY_ID.createRouter(ROW_TYPE, 2).applyAsInt(row(id, "any"));
     }
 
     private static YTreeNode queueMetadata(TableSchema schema, boolean dynamic, boolean sorted) {
