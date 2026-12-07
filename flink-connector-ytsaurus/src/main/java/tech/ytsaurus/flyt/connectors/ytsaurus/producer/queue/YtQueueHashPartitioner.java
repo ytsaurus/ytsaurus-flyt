@@ -18,8 +18,7 @@ import org.apache.flink.table.types.logical.utils.LogicalTypeChecks;
  * Routes rows with equal key fields to the same queue tablet.
  *
  * <p>The tablet is {@code (murmur2(key) & 0x7fffffff) % tablet_count}, where {@code key} is the UTF-8 encoding of
- * the key field values joined with {@code '|'}, a null value is {@code "null"}, and {@code murmur2} is 32-bit
- * MurmurHash2.
+ * the key field values joined with {@code '|'} and a null value is {@code "null"}.
  */
 @Getter
 public final class YtQueueHashPartitioner implements Serializable {
