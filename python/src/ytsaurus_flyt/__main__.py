@@ -8,7 +8,6 @@ import logging
 import os
 import shlex
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -33,7 +32,6 @@ from ytsaurus_flyt.profiles import (
     write_active_profile_name,
 )
 from ytsaurus_flyt.validate_config import validate_flyt_config
-from ytsaurus_flyt.wheel_utils import build_wheel
 from ytsaurus_flyt.yt_client import env_yt_token, make_yt_client
 
 
@@ -395,49 +393,42 @@ def run(
         raise click.ClickException("--cache-wheel needs wheel_cache_prefix in the profile.")
     proxy_f, pool_f = _resolve_connection(profile_data, proxy, pool)
 
-    with contextlib.ExitStack() as stack:
-        project_root: Optional[str] = None
-        if not wheel_path and not source_dir:
-            proj = find_pyproject_for_job(job_command)
-            if proj:
-                logging.getLogger(__name__).info("Building wheel from %s", proj)
-                wdir = stack.enter_context(tempfile.TemporaryDirectory(prefix="flyt_wheel_"))
-                wheel_path = build_wheel(proj, output_dir=wdir)
-                project_root = proj
-            else:
-                raise click.ClickException(
-                    "Pass --wheel or --source-dir, or add pyproject.toml next to the job script."
-                )
-        elif source_dir:
-            project_root = str(Path(source_dir).expanduser().resolve())
+    project_root: Optional[str] = None
+    if not wheel_path and not source_dir:
+        # launch_vanilla_job builds the wheel from it, after its checks of the configuration and the layers
+        source_dir = find_pyproject_for_job(job_command)
+        if not source_dir:
+            raise click.ClickException("Pass --wheel or --source-dir, or add pyproject.toml next to the job script.")
+    if source_dir:
+        project_root = str(Path(source_dir).expanduser().resolve())
 
-        if project_root:
-            job_command = job_command_relative_to_project(job_command, project_root)
+    if project_root:
+        job_command = job_command_relative_to_project(job_command, project_root)
 
-        from ytsaurus_flyt.ui_tracker import FlinkUIWatcher  # noqa: PLC0415
+    from ytsaurus_flyt.ui_tracker import FlinkUIWatcher  # noqa: PLC0415
 
-        gp = ctx.obj.get("profile")
-        # Watcher is pointless in detach mode: the process exits right after
-        # launch_vanilla_job returns (sync=False), killing the daemon thread
-        # before it has a chance to find the job.
-        watcher: contextlib.AbstractContextManager = (
-            FlinkUIWatcher(proxy=proxy_f, open_in_browser=not headless) if not detach else contextlib.nullcontext()
-        )
-        with watcher:
-            try:
-                launch_vanilla_job(
-                    config=cfg,
-                    yt_client=make_yt_client(proxy_f),
-                    job_command=job_command,
-                    pool=pool_f,
-                    wheel_path=wheel_path,
-                    source_dir=source_dir,
-                    cache_wheel=cache_wheel,
-                    sync=not detach,
-                    profile_name=resolve_effective_profile_name(gp),
-                )
-            except (FlinkConfigError, LayerNotFoundError) as e:
-                raise click.ClickException(str(e)) from e
+    gp = ctx.obj.get("profile")
+    # Watcher is pointless in detach mode: the process exits right after
+    # launch_vanilla_job returns (sync=False), killing the daemon thread
+    # before it has a chance to find the job.
+    watcher: contextlib.AbstractContextManager = (
+        FlinkUIWatcher(proxy=proxy_f, open_in_browser=not headless) if not detach else contextlib.nullcontext()
+    )
+    with watcher:
+        try:
+            launch_vanilla_job(
+                config=cfg,
+                yt_client=make_yt_client(proxy_f),
+                job_command=job_command,
+                pool=pool_f,
+                wheel_path=wheel_path,
+                source_dir=source_dir,
+                cache_wheel=cache_wheel,
+                sync=not detach,
+                profile_name=resolve_effective_profile_name(gp),
+            )
+        except (FlinkConfigError, LayerNotFoundError) as e:
+            raise click.ClickException(str(e)) from e
 
 
 @cli.command("jobshell")
