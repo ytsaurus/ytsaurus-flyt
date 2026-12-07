@@ -108,7 +108,7 @@ For local development and testing, we recommend using the official documentation
 
 ### Step 2 - Installing Apache Flink cluster
 
-Install Apache Flink cluster using the [official documentation](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/try-flink/local_installation/#downloading-flink) and check [Supported Flink Version](#supported-flink-versions).
+Follow the [Flink 2.3 local installation guide](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/getting-started/local_installation/) to install the cluster. See [Supported Flink Versions](#supported-flink-versions) for compatibility.
 
 ### Step 3 - Install Flink Connector YTsaurus to Apache Flink cluster
 
@@ -927,7 +927,7 @@ truncated values. This validation also applies to YSON payloads in `COLUMN` mode
 
 For `DECIMAL`, use `COLUMN` mode with a format such as JSON. For `TIME`, use `TIME(0)`
 if whole seconds are sufficient, or represent the value as `STRING` with the required
-precision. Flink JSON 1.20.1 also drops fractional seconds from `TIME` values.
+precision.
 
 `COLUMN` writes the configured format's serialized bytes into `sink.value-column`,
 which defaults to `value`. This column must have the YTsaurus `string` type. The Flink
