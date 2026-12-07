@@ -86,3 +86,15 @@ def test_validate_fails_a_flyt_under_development_that_cannot_pack_its_layer(monk
     # a released flyt runs with the layer that is on the cluster
     monkeypatch.setattr("ytsaurus_flyt.validate_config.flyt_is_under_development", lambda: False)
     assert _named(validate_flyt_config(cfg), "flyt layer") == []
+
+
+def test_validate_reports_a_user_deps_layer_that_does_not_match_the_profile():
+    yt = MagicMock()
+    yt.exists.return_value = True
+    yt.get_attribute.return_value = {"runtime_python_packages": ["other"]}
+    cfg = FlytConfig(
+        pre_built_layer_paths=["//porto/base"],
+        user_deps={"layer_path": "//home/u.squashfs", "runtime_python_packages": ["orjson"]},
+    )
+    ((ok, msg),) = _named(validate_flyt_config(cfg, proxy="http://x", yt_client=yt), "user_deps layer")
+    assert ok is False and "flyt build-layer user_deps" in msg

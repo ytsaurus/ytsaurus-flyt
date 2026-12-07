@@ -70,6 +70,30 @@ squashfs_layer_dirs:
         with pytest.raises(ValueError, match="squashfs_compression"):
             FlytConfig(squashfs_compression="brotli")
 
+    def test_user_deps_section(self):
+        config = FlytConfig(
+            user_deps={"layer_path": "//home/team/deps.squashfs/", "runtime_python_packages": [" requests==2.32.3 "]}
+        )
+        assert config.user_deps == {
+            "layer_path": "//home/team/deps.squashfs",
+            "runtime_python_packages": ["requests==2.32.3"],
+        }
+        assert FlytConfig().user_deps == {}
+
+    @pytest.mark.parametrize(
+        "user_deps, error",
+        [
+            ({"layer_path": "//l.squashfs"}, "needs exactly"),
+            ({"layer_path": "//l.squashfs", "runtime_python_packages": [], "extra": 1}, "needs exactly"),
+            ({"layer_path": "//l.squashfs", "runtime_python_packages": []}, "must not be empty"),
+            ({"layer_path": "", "runtime_python_packages": ["requests"]}, "must not be empty"),
+            ({"layer_path": "//l.squashfs", "runtime_python_packages": ["Apache_Flink==1.20.1"]}, "base layer"),
+        ],
+    )
+    def test_invalid_user_deps(self, user_deps, error):
+        with pytest.raises(ValueError, match=error):
+            FlytConfig(user_deps=user_deps)
+
     def test_normalize_jar_list_from_string(self):
         cfg = FlytConfig(runtime_jar_basenames="flink-connector-yt")  # type: ignore[arg-type]
         assert cfg.runtime_jar_basenames == ["flink-connector-yt"]
