@@ -31,11 +31,6 @@ public class YtQueueConnectorOptions {
                     .stringType()
                     .noDefaultValue();
 
-    public static final ConfigOption<Integer> SINK_PARTITION_INDEX =
-            ConfigOptions.key("sink.partition-index")
-                    .intType()
-                    .noDefaultValue();
-
     public static final ConfigOption<YtQueueStartupMode> STARTUP_MODE =
             ConfigOptions.key("scan.startup.mode")
                     .enumType(YtQueueStartupMode.class)

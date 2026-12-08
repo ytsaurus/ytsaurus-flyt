@@ -90,6 +90,8 @@ class YtQueueSinkWriterTest {
             .addValue("value", ColumnValueType.STRING)
             .build();
 
+    private static final YtQueueHashPartitioner BY_ID = YtQueueHashPartitioner.of("id");
+
     private final List<YtQueueSinkWriter> sinks = new ArrayList<>();
     private YTsaurusClient client;
     private ApiServiceTransaction transaction;
@@ -148,8 +150,8 @@ class YtQueueSinkWriterTest {
     }
 
     @Test
-    void flushCopiesReusedRowsAndRoutesToFixedPartition() throws Exception {
-        YtQueueSinkWriter sink = openWriter(YtQueueWriteMode.ROW, ysonSerializer(), options(2, 0, 1));
+    void flushCopiesReusedRowsAndRoutesByKeyHash() throws Exception {
+        YtQueueSinkWriter sink = openWriter(YtQueueWriteMode.ROW, ysonSerializer(), options(2, 0, BY_ID));
         GenericRowData row = row(1, "first");
         sink.write(row, null);
         row.setField(0, 2L);
@@ -165,7 +167,7 @@ class YtQueueSinkWriterTest {
         assertThat(records.get(0).getLong("id")).isEqualTo(1);
         assertThat(records.get(0).getString("name")).isEqualTo("first");
         assertThat(records.get(1).getLong("id")).isEqualTo(2);
-        assertThat(records.get(1).getLong("$tablet_index")).isEqualTo(1);
+        assertThat(records).extracting(value -> value.getLong("$tablet_index")).containsExactly(1L, 0L);
         verify(transaction).commit();
         sink.flush(true);
         verify(transaction).commit();
@@ -249,7 +251,7 @@ class YtQueueSinkWriterTest {
         when(retryTransaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(retryTransaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
-        YtQueueSinkWriter sink = newWriter(YtQueueWriteMode.ROW, ysonSerializer(), options(2, 10, 0, 1),
+        YtQueueSinkWriter sink = newWriter(YtQueueWriteMode.ROW, ysonSerializer(), options(2, 10, 0, BY_ID),
                 () -> new FixedRetryStrategy(1, Duration.ZERO));
         sink.open(serializationContext, metrics);
 
@@ -267,7 +269,7 @@ class YtQueueSinkWriterTest {
         assertThat(replayedRows).extracting(value -> value.getLong("id")).containsExactly(1L, 2L, 3L);
         assertThat(replayedRows).extracting(value -> value.getString("name"))
                 .containsExactly("first", "second", "third");
-        assertThat(replayedRows).allSatisfy(value -> assertThat(value.getLong("$tablet_index")).isEqualTo(1L));
+        assertThat(replayedRows).extracting(value -> value.getLong("$tablet_index")).containsExactly(1L, 0L, 1L);
         assertThat(gauges.get("sumFailedRows").getValue()).isEqualTo(3L);
         assertThat(gauges.get("sumCommittedRows").getValue()).isEqualTo(3L);
 
@@ -456,10 +458,7 @@ class YtQueueSinkWriterTest {
     }
 
     @Test
-    void rejectsUnknownRowFieldsAndOutOfRangePartitions() {
-        YtQueueSinkWriter wrongPartition = newWriter(YtQueueWriteMode.ROW, ysonSerializer(), options(1, 0, 2));
-        assertThrows(IllegalArgumentException.class, () -> wrongPartition.open(serializationContext, metrics));
-
+    void rejectsUnknownRowFields() {
         TableSchema schema = TableSchema.builder().addValue("id", ColumnValueType.INT64).build();
         when(client.getNode(any(GetNode.class)))
                 .thenReturn(CompletableFuture.completedFuture(queueMetadata(schema, true, false)));
@@ -557,6 +556,13 @@ class YtQueueSinkWriterTest {
                         .isEqualTo(retryEnabled ? 5 : 0));
     }
 
+    @Test
+    void sinkRejectsPartitionerKeyMissingFromRowType() {
+        assertThrows(IllegalArgumentException.class, () -> new YtQueueSink(PROXY, QUEUE_PATH,
+                new OptionsCredentialsProvider(), ysonSerializer(), ROW_TYPE, YtQueueWriteMode.ROW, "value",
+                options(1, 0, YtQueueHashPartitioner.of("order_id")), false, getRetryStrategy(NO_RETRY)));
+    }
+
     private WriterInitContext writerContext() {
         WriterInitContext context = mock(WriterInitContext.class);
         when(context.metricGroup()).thenReturn(metrics);
@@ -625,15 +631,16 @@ class YtQueueSinkWriterTest {
         return new YsonRowDataSerializationSchema(ROW_TYPE, TimestampFormat.SQL);
     }
 
-    private static YtQueueWriterOptions options(int rowLimit, long intervalMillis, Integer partition) {
-        return options(rowLimit, rowLimit, intervalMillis, partition);
+    private static YtQueueWriterOptions options(
+            int rowLimit, long intervalMillis, YtQueueHashPartitioner partitioner) {
+        return options(rowLimit, rowLimit, intervalMillis, partitioner);
     }
 
     private static YtQueueWriterOptions options(
-            int modificationLimit, int transactionLimit, long intervalMillis, Integer partition) {
+            int modificationLimit, int transactionLimit, long intervalMillis, YtQueueHashPartitioner partitioner) {
         Duration interval = Duration.ofMillis(intervalMillis);
         return new YtQueueWriterOptions(
-                modificationLimit, transactionLimit, interval, interval, Duration.ofSeconds(5), partition);
+                modificationLimit, transactionLimit, interval, interval, Duration.ofSeconds(5), partitioner);
     }
 
     private static YTreeNode queueMetadata(TableSchema schema, boolean dynamic, boolean sorted) {

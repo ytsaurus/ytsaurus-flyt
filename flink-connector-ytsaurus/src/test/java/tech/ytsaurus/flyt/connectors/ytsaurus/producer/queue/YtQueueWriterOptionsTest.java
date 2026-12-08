@@ -15,9 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class YtQueueWriterOptionsTest {
     @ParameterizedTest
     @CsvSource({"0, 3", "2, 0", "2, 3", "0, 0"})
-    void keepsLimitsPeriodsAndPartitionAfterSerialization(long flushSeconds, long commitSeconds) throws Exception {
+    void keepsLimitsPeriodsAndPartitionerAfterSerialization(long flushSeconds, long commitSeconds) throws Exception {
         YtQueueWriterOptions options = new YtQueueWriterOptions(
-                20, 80, Duration.ofSeconds(flushSeconds), Duration.ofSeconds(commitSeconds), Duration.ofSeconds(7), 2);
+                20, 80, Duration.ofSeconds(flushSeconds), Duration.ofSeconds(commitSeconds), Duration.ofSeconds(7),
+                YtQueueHashPartitioner.of("tenant_id", "order_id"));
 
         YtQueueWriterOptions restored = InstantiationUtil.clone(options, getClass().getClassLoader());
 
@@ -26,7 +27,7 @@ class YtQueueWriterOptionsTest {
         assertThat(restored.getFlushModificationPeriod()).isEqualTo(Duration.ofSeconds(flushSeconds));
         assertThat(restored.getCommitTransactionPeriod()).isEqualTo(Duration.ofSeconds(commitSeconds));
         assertThat(restored.getTransactionTimeout()).isEqualTo(Duration.ofSeconds(7));
-        assertThat(restored.getPartitionIndex()).isEqualTo(2);
+        assertThat(restored.getPartitioner().getKeyFields()).containsExactly("tenant_id", "order_id");
     }
 
     @ParameterizedTest
@@ -59,12 +60,6 @@ class YtQueueWriterOptionsTest {
     }
 
     @Test
-    void rejectsNegativePartition() {
-        assertThrows(IllegalArgumentException.class,
-                () -> new YtQueueWriterOptions(1, 1, Duration.ZERO, Duration.ZERO, Duration.ofSeconds(1), -1));
-    }
-
-    @Test
     void acceptsMinimumPeriodsAndTimeout() {
         YtQueueWriterOptions options = new YtQueueWriterOptions(
                 1, 1, Duration.ofMillis(1), Duration.ofMillis(1), Duration.ofSeconds(1), null);
@@ -72,7 +67,6 @@ class YtQueueWriterOptionsTest {
         assertThat(options.getFlushModificationPeriod()).isEqualTo(Duration.ofMillis(1));
         assertThat(options.getCommitTransactionPeriod()).isEqualTo(Duration.ofMillis(1));
         assertThat(options.getTransactionTimeout()).isEqualTo(Duration.ofSeconds(1));
-        assertThat(options.getPartitionIndex()).isNull();
     }
 
     @ParameterizedTest

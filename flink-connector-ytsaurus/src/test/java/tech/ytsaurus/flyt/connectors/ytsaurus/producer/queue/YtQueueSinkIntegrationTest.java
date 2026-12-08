@@ -22,6 +22,7 @@ import org.apache.flink.table.catalog.Column;
 import org.apache.flink.table.catalog.ObjectIdentifier;
 import org.apache.flink.table.catalog.ResolvedCatalogTable;
 import org.apache.flink.table.catalog.ResolvedSchema;
+import org.apache.flink.table.catalog.TableDistribution;
 import org.apache.flink.table.connector.sink.DynamicTableSink;
 import org.apache.flink.table.connector.sink.SinkV2Provider;
 import org.apache.flink.table.data.GenericRowData;
@@ -112,18 +113,10 @@ class YtQueueSinkIntegrationTest {
     @ParameterizedTest
     @EnumSource(YtQueueWriteMode.class)
     void boundedFlinkJobCommitsFullBatchesAndFinalPartialBatch(YtQueueWriteMode mode) throws Exception {
-        createQueue(mode);
-        Configuration configuration = new Configuration();
-        configuration.setString("rest.bind-port", "0");
-        configuration.setString("restart-strategy.type", "none");
-        StreamExecutionEnvironment environment = StreamExecutionEnvironment.createLocalEnvironment(1, configuration);
-        List<RowData> input = LongStream.rangeClosed(1, ROW_COUNT).mapToObj(YtQueueSinkIntegrationTest::row)
-                .collect(Collectors.toList());
-        environment.fromCollection(input, InternalTypeInfo.of(ROW_TYPE)).sinkTo(createSink(mode, true));
+        createQueue(mode, 1);
+        writeRows(createSink(mode, true, null), 1);
 
-        environment.execute("YT queue Sink V2 integration: " + mode);
-
-        List<YTreeMapNode> rows = readRows();
+        List<YTreeMapNode> rows = readRows(0);
         assertThat(rows).hasSize(ROW_COUNT);
         ObjectMapper mapper = new ObjectMapper();
         List<Long> ids = new ArrayList<>();
@@ -145,44 +138,59 @@ class YtQueueSinkIntegrationTest {
     }
 
     @Test
+    void routesRowsByKeyHash() throws Exception {
+        createQueue(YtQueueWriteMode.ROW, 4);
+        writeRows(createSink(YtQueueWriteMode.ROW, true, TableDistribution.ofHash(List.of("id"), null)), 2);
+
+        Map<Integer, List<Long>> idsByTablet = new HashMap<>();
+        for (int tablet = 0; tablet < 4; tablet++) {
+            idsByTablet.put(tablet, readRows(tablet).stream().map(row -> row.getLong("id")).sorted()
+                    .collect(Collectors.toList()));
+        }
+        assertThat(idsByTablet).isEqualTo(Map.of(
+                0, List.of(2L), 1, List.of(4L), 2, List.of(5L, 6L), 3, List.of(1L, 3L, 7L)));
+    }
+
+    @Test
     void checkpointPublishesPartialBatch() throws Exception {
-        createQueue(YtQueueWriteMode.ROW);
+        createQueue(YtQueueWriteMode.ROW, 1);
         try (OneInputStreamOperatorTestHarness<RowData, CommittableMessage<Void>> harness = createHarness()) {
             harness.open();
             harness.processElement(row(1), 0L);
-            assertThat(readRows()).isEmpty();
+            assertThat(readRows(0)).isEmpty();
 
             harness.prepareSnapshotPreBarrier(1L);
             harness.snapshot(1L, 0L);
 
-            List<YTreeMapNode> rows = readRows();
+            List<YTreeMapNode> rows = readRows(0);
             assertThat(rows).hasSize(1);
             assertThat(rows.get(0).getLong("id")).isEqualTo(1);
             assertThat(rows.get(0).getString("name")).isEqualTo(name(1));
         }
-        assertThat(readRows()).hasSize(1);
+        assertThat(readRows(0)).hasSize(1);
     }
 
     @Test
     void closeWithoutCheckpointDoesNotPublishPendingTransactionOrBuffer() throws Exception {
-        createQueue(YtQueueWriteMode.ROW);
+        createQueue(YtQueueWriteMode.ROW, 1);
         try (OneInputStreamOperatorTestHarness<RowData, CommittableMessage<Void>> harness = createHarness()) {
             harness.open();
             // The third row sends the first two rows to an uncommitted transaction and remains buffered.
             harness.processElement(row(1), 0L);
             harness.processElement(row(2), 0L);
             harness.processElement(row(3), 0L);
-            assertThat(readRows()).isEmpty();
+            assertThat(readRows(0)).isEmpty();
         }
-        assertThat(readRows()).isEmpty();
+        assertThat(readRows(0)).isEmpty();
     }
 
-    private void createQueue(YtQueueWriteMode mode) throws Exception {
+    private void createQueue(YtQueueWriteMode mode, int tabletCount) throws Exception {
         TableSchema schema = mode == YtQueueWriteMode.ROW ? ROW_SCHEMA : COLUMN_SCHEMA;
         client.createNode(CreateNode.builder()
                 .setPath(YPath.simple(queuePath))
                 .setType(CypressNodeType.TABLE)
-                .setAttributes(Map.of("dynamic", YTree.booleanNode(true), "schema", schema.toYTree()))
+                .setAttributes(Map.of("dynamic", YTree.booleanNode(true), "schema", schema.toYTree(),
+                        "tablet_count", YTree.integerNode(tabletCount)))
                 .build()).get(30, TimeUnit.SECONDS);
         queueCreated = true;
         client.mountTableAndWaitTablets(MountTable.builder().setPath(queuePath).build())
@@ -190,7 +198,19 @@ class YtQueueSinkIntegrationTest {
         queueMounted = true;
     }
 
-    private Sink<RowData> createSink(YtQueueWriteMode mode, boolean bounded) {
+    private static void writeRows(Sink<RowData> sink, int parallelism) throws Exception {
+        Configuration configuration = new Configuration();
+        configuration.setString("rest.bind-port", "0");
+        configuration.setString("restart-strategy.type", "none");
+        StreamExecutionEnvironment environment =
+                StreamExecutionEnvironment.createLocalEnvironment(parallelism, configuration);
+        List<RowData> input = LongStream.rangeClosed(1, ROW_COUNT).mapToObj(YtQueueSinkIntegrationTest::row)
+                .collect(Collectors.toList());
+        environment.fromCollection(input, InternalTypeInfo.of(ROW_TYPE)).sinkTo(sink);
+        environment.execute("YT queue Sink V2 integration");
+    }
+
+    private Sink<RowData> createSink(YtQueueWriteMode mode, boolean bounded, TableDistribution distribution) {
         Map<String, String> options = new HashMap<>();
         options.put("connector", "ytsaurus-queue");
         options.put("proxy", proxy);
@@ -203,7 +223,6 @@ class YtQueueSinkIntegrationTest {
         if (mode == YtQueueWriteMode.COLUMN) {
             options.put("sink.value-column", "payload");
         }
-        options.put("sink.partition-index", "0");
         options.put("rows-in-modification-limit", "2");
         options.put("rows-in-transaction-limit", "5");
         options.put("flush-modification-period", "0 ms");
@@ -213,7 +232,7 @@ class YtQueueSinkIntegrationTest {
                 CatalogTable.newBuilder()
                         .schema(Schema.newBuilder().column("id", DataTypes.BIGINT())
                                 .column("name", DataTypes.STRING()).build())
-                        .options(options).build(),
+                        .options(options).distribution(distribution).build(),
                 ResolvedSchema.of(Column.physical("id", DataTypes.BIGINT()),
                         Column.physical("name", DataTypes.STRING())));
         DynamicTableSink sink = FactoryUtil.createTableSink(null,
@@ -225,18 +244,18 @@ class YtQueueSinkIntegrationTest {
     private OneInputStreamOperatorTestHarness<RowData, CommittableMessage<Void>> createHarness() throws Exception {
         OneInputStreamOperatorTestHarness<RowData, CommittableMessage<Void>> harness =
                 new OneInputStreamOperatorTestHarness<>(
-                        new SinkWriterOperatorFactory<RowData, Void>(createSink(YtQueueWriteMode.ROW, false)),
+                        new SinkWriterOperatorFactory<RowData, Void>(createSink(YtQueueWriteMode.ROW, false, null)),
                         new RowDataSerializer(ROW_TYPE));
         harness.getStreamConfig().setCheckpointingEnabled(true);
         return harness;
     }
 
-    private List<YTreeMapNode> readRows() throws Exception {
+    private List<YTreeMapNode> readRows(int tablet) throws Exception {
         List<YTreeMapNode> rows = new ArrayList<>();
         long offset = 0;
         while (true) {
             QueueRowset batch = client.pullQueue(PullQueue.builder()
-                    .setQueuePath(YPath.simple(queuePath)).setPartitionIndex(0).setOffset(offset)
+                    .setQueuePath(YPath.simple(queuePath)).setPartitionIndex(tablet).setOffset(offset)
                     .setRowBatchReadOptions(RowBatchReadOptions.builder().setMaxRowCount(ROW_COUNT + 1).build())
                     .build()).get(30, TimeUnit.SECONDS);
             if (batch.getRows().isEmpty()) {

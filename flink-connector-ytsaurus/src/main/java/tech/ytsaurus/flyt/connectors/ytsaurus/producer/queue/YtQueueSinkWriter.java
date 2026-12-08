@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.ToIntFunction;
 
 import org.apache.flink.api.common.serialization.SerializationSchema;
 import org.apache.flink.api.connector.sink2.SinkWriter;
@@ -42,6 +43,7 @@ class YtQueueSinkWriter implements SinkWriter<RowData> {
     private final String queuePath;
     private final CredentialsProvider credentialsProvider;
     private final SerializationSchema<RowData> serializationSchema;
+    private final RowType rowType;
     private final List<String> fieldNames;
     private final YtQueueWriteMode writeMode;
     private final String valueColumn;
@@ -51,6 +53,7 @@ class YtQueueSinkWriter implements SinkWriter<RowData> {
 
     private YTsaurusClient client;
     private YtBufferedTransactionWriter writer;
+    private ToIntFunction<RowData> tabletRouter;
     private final AtomicBoolean closed = new AtomicBoolean();
     private IOException failure;
 
@@ -70,8 +73,8 @@ class YtQueueSinkWriter implements SinkWriter<RowData> {
         this.queuePath = Objects.requireNonNull(queuePath, "Queue path must not be null");
         this.credentialsProvider = Objects.requireNonNull(credentialsProvider, "Credentials provider must not be null");
         this.serializationSchema = Objects.requireNonNull(serializationSchema, "Serialization schema must not be null");
-        this.fieldNames = new ArrayList<>(
-                Objects.requireNonNull(rowType, "Row type must not be null").getFieldNames());
+        this.rowType = Objects.requireNonNull(rowType, "Row type must not be null");
+        this.fieldNames = new ArrayList<>(rowType.getFieldNames());
         this.writeMode = Objects.requireNonNull(writeMode, "Queue write mode must not be null");
         this.valueColumn = Objects.requireNonNull(valueColumn, "Queue payload column must not be null");
         this.writerOptions = Objects.requireNonNull(writerOptions, "Queue writer options must not be null");
@@ -141,13 +144,9 @@ class YtQueueSinkWriter implements SinkWriter<RowData> {
             }
             builder.add(column);
         }
-        Integer partitionIndex = writerOptions.getPartitionIndex();
-        if (partitionIndex != null) {
-            long tabletCount = queue.getAttributeOrThrow("tablet_count").longValue();
-            if (partitionIndex >= tabletCount) {
-                throw new IllegalArgumentException("'sink.partition-index' must be less than queue tablet count " +
-                        tabletCount);
-            }
+        YtQueueHashPartitioner partitioner = writerOptions.getPartitioner();
+        if (partitioner != null) {
+            tabletRouter = partitioner.createRouter(rowType, queue.getAttributeOrThrow("tablet_count").longValue());
             builder.addValue(TABLET_INDEX, ColumnValueType.INT64);
         }
         return builder.build().toWrite();
@@ -189,8 +188,8 @@ class YtQueueSinkWriter implements SinkWriter<RowData> {
                 row.put(entry.getKey(), entry.getValue());
             }
         }
-        if (writerOptions.getPartitionIndex() != null) {
-            row.put(TABLET_INDEX, writerOptions.getPartitionIndex().longValue());
+        if (tabletRouter != null) {
+            row.put(TABLET_INDEX, (long) tabletRouter.applyAsInt(value));
         }
         return row;
     }
