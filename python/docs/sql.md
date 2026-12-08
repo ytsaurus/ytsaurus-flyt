@@ -1,0 +1,82 @@
+# Flink SQL scripts
+
+`flyt run script.sql` runs a Flink SQL script: flyt's runner ([`sql_runner.py`](../src/ytsaurus_flyt/sql_runner.py))
+becomes the job, the script travels as a file of the operation, and there is no service wheel.
+A file with another extension is a SQL script with `flyt run --sql <file>`.
+Arguments after the script go to the runner: `--row-limit N`.
+See [examples/simple_sql](../examples/simple_sql).
+
+## Statements
+
+The script is split on `;` outside quotes and comments, and the statements run in order on one `TableEnvironment`.
+Comments are dropped, hints (`/*+ ... */`) stay. An `EXECUTE STATEMENT SET BEGIN ... END` block
+is one statement, the `;` inside it do not split it.
+
+The runner looks at the first word of a statement only. Flink executes the statement as it is
+(`TableEnvironment.execute_sql`) unless it is of a kind in the table below.
+The table is not the list of supported statements: it holds the kinds the runner handles itself, because
+`execute_sql` parses but does not execute them, or their result would be lost.
+
+| Statement | Handling | Why the runner handles it |
+|---|---|---|
+| `SET 'k' = 'v'` | Sets the option for the statements after it, see [Options](#options). A bare `SET` does nothing | Flink's SQL client and SQL Gateway implement `SET` and `RESET`, `execute_sql` does not |
+| `RESET 'k'`, `RESET` | The option, or every option the script has set, is the one of the job's Flink configuration again | |
+| `SELECT`, `WITH`, `VALUES`, a query in parentheses | Up to `--row-limit` rows (default 1000) are fetched and printed to the job's stderr, then the query is cancelled | The rows have to be fetched, and a streaming query never ends |
+| `SHOW`, `DESCRIBE`, `DESC`, `EXPLAIN`, `CALL` | The result is printed to the job's stderr | Their result is rows as well |
+
+Every other statement goes to Flink: `CREATE`, `DROP`, `ALTER`, `USE`, `LOAD`, `ADD JAR`, `TRUNCATE`, `INSERT`,
+`EXECUTE STATEMENT SET BEGIN ... END`, `CREATE TABLE ... AS SELECT` and so on. Statements that only Flink's SQL
+client or SQL Gateway run, such as `SHOW JOBS`, `STOP JOB` and `REMOVE JAR`, fail.
+
+A streaming query that neither ends nor returns `--row-limit` rows holds the script at that statement.
+
+## Jobs
+
+Every statement that submits a job (`INSERT`, `CREATE TABLE ... AS SELECT`, a statement set) submits it at its
+place in the script, as a job of its own. `INSERT`s that must share a job go into
+`EXECUTE STATEMENT SET BEGIN ... END`.
+
+- Batch mode: the runner waits for the job before the next statement, so that statement reads what the job wrote.
+- Streaming mode: the runner does not wait and goes on to the next statement; after the last statement it waits
+  for all the jobs. What may follow a running job depends on the cluster mode:
+  - `minicluster`: one job runs at a time, so after a statement that submitted a job only `SET`, `RESET`, `SHOW`,
+    `DESCRIBE`, `EXPLAIN` and `CALL` are accepted, and any other statement fails the script. Put the `INSERT`s into
+    one statement set, or run the script with `--mode application`.
+  - `application`: the jobs run at the same time on the task slots of the cluster. `parallelism.default` is every
+    slot of the cluster unless set, so the first job takes them all and the next one waits for a slot: `SET` a
+    `parallelism.default` that lets the jobs fit.
+
+## Options
+
+Where a `SET` works depends on when Flink reads the option:
+
+| Option | `SET` and `RESET` |
+|---|---|
+| Read for every statement: `table.*`, `pipeline.name`, `parallelism.default` and the like | Anywhere; it applies to the statements after it |
+| Fixed when the `TableEnvironment` is created: `execution.runtime-mode` | Only at the top of the script, before the first statement that is not `SET` or `RESET`; later it fails |
+| Of the cluster: memory, CPU and the number of TaskManagers | No effect, and no error: the cluster is running by then. Pass them to `flyt run -D` |
+
+Without a `SET` an option is the one of the job's Flink configuration (`flyt run -D`, `--flink-conf`, the profile,
+the cluster environment). `execution.runtime-mode` is streaming by default.
+
+## Progress
+
+The runner reports its progress on the job's stderr, one `FLYT_SQL {json}` line per event:
+
+| `event` | When | Other keys |
+|---|---|---|
+| `script_started` | The script is split and its leading `SET`s are read | `statements` (count), `mode` (`batch` or `streaming`), `settings` (keys of the leading `SET`s) |
+| `job_submitted` | A statement has submitted a job | `job_id` |
+| `query_result` | A query's rows are fetched; the rows follow as tab-separated lines | `row_count`, `truncated`, `columns` |
+| `statement_failed` | A statement failed | `index` (from 0, in the whole script), `kind` (`set`, `query`, `show`, `other`), `error` |
+| `script_finished` | Every statement ran and every job ended | `queries`, `jobs` (counts) |
+| `script_failed` | The script failed anywhere, a `statement_failed` may precede it | `error` |
+
+The last event is `script_finished` or `script_failed`. In application mode Flink's Python driver copies every
+line of the script's output into its log, so an event appears a second time behind a log prefix: read the lines
+that start with `FLYT_SQL`.
+
+## Layers
+
+The runner and `sqlparse` come with the `flyt` layer. A job that runs on pre-built layers alone needs flyt's
+package and `sqlparse` in one of them.

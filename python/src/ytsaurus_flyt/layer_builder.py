@@ -34,6 +34,10 @@ logger = logging.getLogger(__name__)
 BASE_LAYER_VERSION = 1
 
 
+# Pure-Python packages flyt's in-job code imports (the SQL runner); the flyt layer takes them from this
+# installation, next to flyt's own package.
+FLYT_JOB_PACKAGES = ("sqlparse",)
+
 # Node attributes: the packages of a base layer, and what a user_deps layer was built from.
 BASE_PACKAGES_ATTRIBUTE = "flyt_packages"
 USER_DEPS_ATTRIBUTE = "flyt_user_deps"
@@ -299,15 +303,25 @@ def build_user_deps_squashfs(config: FlytConfig, base_packages: List[str], outpu
 
 
 def build_flyt_squashfs(config: FlytConfig, output_squashfs: str) -> None:
-    """Build the flyt layer: this flyt's package in ``python-runtime/``, next to the base layer's packages."""
+    """Build the flyt layer: this flyt's package and :data:`FLYT_JOB_PACKAGES` in ``python-runtime/``, next to
+    the base layer's packages."""
     package_dir = os.path.dirname(os.path.abspath(ytsaurus_flyt.__file__))
     with tempfile.TemporaryDirectory(prefix="flyt_rootfs_") as tmp:
         root = os.path.join(tmp, "rootfs")
+        rt_target = os.path.join(root, "python-runtime")
         shutil.copytree(
             package_dir,
-            os.path.join(root, "python-runtime", "ytsaurus_flyt"),
+            os.path.join(rt_target, "ytsaurus_flyt"),
             ignore=shutil.ignore_patterns("__pycache__"),
         )
+        for name in FLYT_JOB_PACKAGES:
+            dist = distribution(name)
+            for file in dist.files or []:
+                # Top-level files only: nothing from bin/ or other directories outside site-packages.
+                if ".." not in file.parts and "__pycache__" not in file.parts:
+                    dst = os.path.join(rt_target, *file.parts)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(dist.locate_file(file), dst)
         os.makedirs(os.path.dirname(output_squashfs) or ".", exist_ok=True)
         _run_mksquashfs(root, output_squashfs, config.squashfs_compression)
 

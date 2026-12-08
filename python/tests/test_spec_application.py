@@ -1,7 +1,12 @@
 """Vanilla spec assembly for ``cluster_mode: application`` (and MiniCluster parity)."""
 
+import contextlib
+import importlib.util
+import io
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from yt.wrapper import YtClient
@@ -17,6 +22,8 @@ from ytsaurus_flyt.spec import (
 )
 
 _CLIENT = YtClient(proxy="proxy.example:80", token="t")
+
+_RUN_SCRIPTS = Path(__file__).parent.parent / "src" / "ytsaurus_flyt" / "run_scripts"
 
 
 def _op() -> OperationParams:
@@ -279,7 +286,7 @@ def test_both_modes_get_the_same_user_flink_options():
 
 def test_application_jobmanager_runs_the_script_and_never_fails_after_the_driver():
     jm_cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
-    assert '-py "$JOB_SCRIPT" "$@"' in jm_cmd
+    assert 'JOB_ENTRY=(-py "$1")' in jm_cmd and '"${JOB_ENTRY[@]}" "$@" 1>&2' in jm_cmd
     # a refused complete_operation must not fail the JobManager job and re-run the pipeline
     assert '|| echo "complete_operation failed' in jm_cmd
 
@@ -295,3 +302,30 @@ def test_jobmanager_announces_the_web_ui_like_the_minicluster_job():
     jm_cmd = _build(_app_config())["tasks"][JOBMANAGER_TASK]["command"]
     assert 'announce_web_ui "$REST_HOST"' in jm_cmd
     assert "kubectl port-forward -n default pod/end-0 27050:27050" in jm_cmd  # from common/00_set_essentials.sh
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.parametrize(
+    "job_args, expected",
+    [("pipeline.py --x 1", "-py pipeline.py --x 1"), ("-m pkg.job ../s.sql --x 1", "-pym pkg.job ../s.sql --x 1")],
+)
+def test_jobmanager_passes_a_script_or_a_module_to_the_python_driver(job_args, expected):
+    script = (_RUN_SCRIPTS / "application" / "jobmanager.sh").read_text().format(job_args=job_args)
+    entry = script[script.index("set --") : script.index("\n# TaskManagers discover")]
+    result = subprocess.run(["bash", "-c", entry + '\necho "${JOB_ENTRY[@]}" "$@"'], capture_output=True, text=True)
+    assert result.stdout.strip() == expected, result.stderr
+
+
+def test_minicluster_runner_runs_a_module_job(monkeypatch, tmp_path):
+    runner_path = _RUN_SCRIPTS / "minicluster" / "flyt_minicluster.py"
+    spec = importlib.util.spec_from_file_location("flyt_minicluster", runner_path)
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    (tmp_path / "flyt_test_module_job.py").write_text("import sys\nimport json\nprint(json.dumps(sys.argv[1:]))\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(runner, "install_context_environment", lambda conf_dir: None)
+    monkeypatch.setattr(sys, "argv", list(sys.argv))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        runner.main(["/conf", "-m", "flyt_test_module_job", "../script.sql", "--row-limit", "5"])
+    assert out.getvalue().strip() == '["../script.sql", "--row-limit", "5"]'

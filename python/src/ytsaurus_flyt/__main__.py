@@ -48,6 +48,8 @@ from ytsaurus_flyt.profiles import (
     save_profile_dict,
     write_active_profile_name,
 )
+from ytsaurus_flyt.sql_job import SQL_JOB_COMMAND, SQL_JOB_SERVICE_NAME, upload_sql_script
+from ytsaurus_flyt.sql_runner import build_arg_parser as sql_arg_parser
 from ytsaurus_flyt.validate_config import validate_flyt_config
 from ytsaurus_flyt.yt_client import env_yt_token, make_yt_client
 
@@ -439,6 +441,7 @@ def _parse_flink_options(options: Tuple[str, ...]) -> Dict[str, str]:
 @click.option("--wheel", "wheel_path", default=None)
 @click.option("--source-dir", "source_dir", default=None)
 @click.option("--cache-wheel", is_flag=True)
+@click.option("--sql", "sql", is_flag=True, help="The job's file is a Flink SQL script (implied by *.sql).")
 @click.option(
     "-d",
     "--detach",
@@ -465,10 +468,11 @@ def run(
     wheel_path: Optional[str],
     source_dir: Optional[str],
     cache_wheel: bool,
+    sql: bool,
     detach: bool,
     headless: bool,
 ) -> None:
-    """Launch a PyFlink job. Uses the active profile and auto wheel build."""
+    """Launch a PyFlink job, or a Flink SQL script (*.sql). Uses the active profile and auto wheel build."""
     _setup_logging()
     _echo_profile_line(ctx)
     job_command = shlex.join(list(job_argv))
@@ -491,46 +495,66 @@ def run(
             cfg = dataclasses.replace(cfg, **cluster_overrides)
         except ValueError as e:
             raise click.ClickException(str(e)) from e
+    is_sql = sql or job_argv[0].lower().endswith(".sql")
+    if is_sql:
+        if wheel_path or source_dir or cache_wheel:
+            raise click.UsageError("--wheel, --source-dir and --cache-wheel do not apply to a SQL script")
+        # the arguments after the script are the runner's: a wrong one fails here, not in the job
+        sql_arg_parser().parse_args(list(job_argv))
     if cache_wheel and not cfg.wheel_cache_prefix:
         raise click.ClickException("--cache-wheel needs wheel_cache_prefix in the profile.")
     proxy_f, pool_f = _resolve_connection(profile_data, proxy, pool)
+    yt_client = make_yt_client(proxy_f)
 
-    project_root: Optional[str] = None
-    if not wheel_path and not source_dir:
-        # launch_vanilla_job builds the wheel from it, after its checks of the configuration and the layers
-        source_dir = find_pyproject_for_job(job_command)
-        if not source_dir:
-            raise click.ClickException("Pass --wheel or --source-dir, or add pyproject.toml next to the job script.")
-    if source_dir:
-        project_root = str(Path(source_dir).expanduser().resolve())
-
-    if project_root:
-        job_command = job_command_relative_to_project(job_command, project_root)
-
-    from ytsaurus_flyt.ui_tracker import FlinkUIWatcher  # noqa: PLC0415
-
-    gp = ctx.obj.get("profile")
-    # Watcher is pointless in detach mode: the process exits right after
-    # launch_vanilla_job returns (sync=False), killing the daemon thread
-    # before it has a chance to find the job.
-    watcher: contextlib.AbstractContextManager = (
-        FlinkUIWatcher(proxy=proxy_f, open_in_browser=not headless) if not detach else contextlib.nullcontext()
-    )
-    with watcher:
-        try:
-            launch_vanilla_job(
-                config=cfg,
-                yt_client=make_yt_client(proxy_f),
-                job_command=job_command,
-                pool=pool_f,
-                wheel_path=wheel_path,
-                source_dir=source_dir,
-                cache_wheel=cache_wheel,
-                sync=not detach,
-                profile_name=resolve_effective_profile_name(gp),
+    with contextlib.ExitStack() as stack:
+        project_root: Optional[str] = None
+        if is_sql:
+            # flyt's SQL runner becomes the job and the script a file of the operation; the arguments after
+            # the script are the runner's own.
+            script_path = stack.enter_context(upload_sql_script(yt_client, job_argv[0]))
+            cfg = dataclasses.replace(
+                cfg,
+                extra_file_paths=[*cfg.extra_file_paths, script_path],
+                service_name=cfg.service_name or SQL_JOB_SERVICE_NAME,
             )
-        except (FlinkConfigError, LayerNotFoundError) as e:
-            raise click.ClickException(str(e)) from e
+            job_command = shlex.join([*SQL_JOB_COMMAND, *job_argv[1:]])
+        elif not wheel_path and not source_dir:
+            # launch_vanilla_job builds the wheel from it, after its checks of the configuration and the layers
+            source_dir = find_pyproject_for_job(job_command)
+            if not source_dir:
+                raise click.ClickException(
+                    "Pass --wheel or --source-dir, or add pyproject.toml next to the job script."
+                )
+        if source_dir:
+            project_root = str(Path(source_dir).expanduser().resolve())
+
+        if project_root:
+            job_command = job_command_relative_to_project(job_command, project_root)
+
+        from ytsaurus_flyt.ui_tracker import FlinkUIWatcher  # noqa: PLC0415
+
+        gp = ctx.obj.get("profile")
+        # Watcher is pointless in detach mode: the process exits right after
+        # launch_vanilla_job returns (sync=False), killing the daemon thread
+        # before it has a chance to find the job.
+        watcher: contextlib.AbstractContextManager = (
+            FlinkUIWatcher(proxy=proxy_f, open_in_browser=not headless) if not detach else contextlib.nullcontext()
+        )
+        with watcher:
+            try:
+                launch_vanilla_job(
+                    config=cfg,
+                    yt_client=yt_client,
+                    job_command=job_command,
+                    pool=pool_f,
+                    wheel_path=wheel_path,
+                    source_dir=source_dir,
+                    cache_wheel=cache_wheel,
+                    sync=not detach,
+                    profile_name=resolve_effective_profile_name(gp),
+                )
+            except (FlinkConfigError, LayerNotFoundError) as e:
+                raise click.ClickException(str(e)) from e
 
 
 @cli.command("jobshell")
