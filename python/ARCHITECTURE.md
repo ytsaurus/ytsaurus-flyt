@@ -70,7 +70,7 @@ The JobManager is a gang YT job, so its failure restarts the whole cluster with 
 ## Runtime and delivery
 
 #### Profiles
-Profiles encapsulate cluster proxy/pool, paths, layers, etc.; every profile key is a field of the launch configuration.
+Profiles encapsulate cluster proxy/pool, paths, layers, etc.; every profile key is a field of the launch configuration. The cluster may keep the fields its runs share in an environment document on Cypress; the launch configuration is the profile laid over it.
 
 #### Layers
 What the layers are for and how to build them is in [docs/layers.md](docs/layers.md); here is what is inside. The base layer holds CPython (`python-dist/`), a JRE (`java/`) and PyFlink (`python-runtime/`, with Flink's distribution inside it: the job links `flink/` to it); it is built in containers where you run `flyt` and uploaded under a name made of its Flink and Python versions, so exec nodes do not run `pip` per YT job.
