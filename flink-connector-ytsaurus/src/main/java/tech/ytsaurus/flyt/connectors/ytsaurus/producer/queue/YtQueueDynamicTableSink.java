@@ -22,6 +22,9 @@ import tech.ytsaurus.flyt.connectors.ytsaurus.common.credentials.CredentialsProv
 
 @Builder
 public class YtQueueDynamicTableSink implements DynamicTableSink, SupportsBucketing {
+    public static final Set<TableDistribution.Kind> SUPPORTED_ALGORITHMS =
+            Set.of(TableDistribution.Kind.HASH, TableDistribution.Kind.UNKNOWN);
+
     private final String proxy;
     private final String queuePath;
     private final CredentialsProvider credentialsProvider;
@@ -59,7 +62,7 @@ public class YtQueueDynamicTableSink implements DynamicTableSink, SupportsBucket
 
     @Override
     public Set<TableDistribution.Kind> listAlgorithms() {
-        return Set.of(TableDistribution.Kind.HASH);
+        return SUPPORTED_ALGORITHMS;
     }
 
     @Override

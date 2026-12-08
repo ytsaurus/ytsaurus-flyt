@@ -958,7 +958,7 @@ encoder's trailing semicolon.
 
 ### Partitioning
 
-Declare `DISTRIBUTED BY HASH(...)` to route rows by key:
+Use `DISTRIBUTED BY HASH(...)` or its shorthand `DISTRIBUTED BY (...)` to route rows by key.
 
 ```sql
 CREATE TABLE orders_queue (

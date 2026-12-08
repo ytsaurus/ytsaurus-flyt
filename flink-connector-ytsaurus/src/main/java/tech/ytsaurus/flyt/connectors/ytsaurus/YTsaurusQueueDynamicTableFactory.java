@@ -234,8 +234,9 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
             return null;
         }
         TableDistribution value = distribution.get();
-        if (value.getKind() != TableDistribution.Kind.HASH) {
-            throw new ValidationException("The 'ytsaurus-queue' sink supports only DISTRIBUTED BY HASH(...)");
+        if (!YtQueueDynamicTableSink.SUPPORTED_ALGORITHMS.contains(value.getKind())) {
+            throw new ValidationException(
+                    "The 'ytsaurus-queue' sink supports only DISTRIBUTED BY HASH(...) or DISTRIBUTED BY (...)");
         }
         if (value.getBucketCount().isPresent()) {
             throw new ValidationException("The 'ytsaurus-queue' sink does not support INTO n BUCKETS; " +
