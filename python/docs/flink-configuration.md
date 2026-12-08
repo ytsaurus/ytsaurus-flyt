@@ -29,7 +29,7 @@ flink_config_override:
   restart-strategy.fixed-delay.attempts: "20"
 ```
 
-flyt renders the result into `flink/conf/config.yaml` of every YT job; the effective file is printed at the top of the job's stderr. In `application` mode the JobManager and TaskManagers start with it; in `minicluster` mode flyt runs the script with it as the MiniCluster's configuration (PyFlink's local mode ignores `config.yaml`, so flyt installs it as the context environment, the way `flink run` does).
+The options travel with the operation and every YT job renders them into its `flink/conf/config.yaml`, with the same code `flyt run` sizes the jobs with; the effective file is printed at the top of the job's stderr. In `application` mode the JobManager and TaskManagers start with it; in `minicluster` mode flyt runs the script with it as the MiniCluster's configuration (PyFlink's local mode ignores `config.yaml`, so flyt installs it as the context environment, the way `flink run` does).
 
 `flyt validate` reads the configuration the way `flyt run` does and lists warnings as `[WARN]` rows; `flyt run` logs them.
 

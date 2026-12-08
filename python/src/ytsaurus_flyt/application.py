@@ -122,10 +122,16 @@ class ApplicationCluster:
 
     resources: ApplicationResources
     flink_config: Dict[str, str]
+    flink_options: Dict[str, str]
+    """The user's Flink options the cluster was resolved from."""
 
 
 def application_cluster(user: Optional[Mapping[str, str]] = None) -> ApplicationCluster:
     """Resolve the application cluster from the user's Flink options."""
     user = user or {}
     resources = resolve_application_resources(user)
-    return ApplicationCluster(resources=resources, flink_config=application_flink_config(resources, user))
+    return ApplicationCluster(
+        resources=resources,
+        flink_config=application_flink_config(resources, user),
+        flink_options=dict(user),
+    )

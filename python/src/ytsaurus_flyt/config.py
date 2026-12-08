@@ -126,8 +126,8 @@ class FlytConfig:
     pre_built_layer_paths: List[str] = field(default_factory=list)
     """Pre-built Cypress layer paths (e.g. Porto layers) that replace the ``base`` layer; with them YT mounts
     every layer of the operation (``layer_paths``) instead of the sandbox unpack. Such a base brings its own
-    Python and Java (``PYTHON_BIN`` and ``JAVA_HOME`` in :attr:`extra_environment`), and
-    flyt's package unless ``squashfs_layer_dirs.flyt`` is set.
+    Python and Java (``PYTHON_BIN`` and ``JAVA_HOME`` in :attr:`extra_environment`); flyt's package comes
+    with the ``flyt`` layer on top of it.
     """
 
     # --- Cluster topology ---
@@ -252,17 +252,17 @@ class FlytConfig:
 LAYER_CONFIG_FLINK_VERSION_MSG = "required for the base layer (e.g. 1.20.1)"
 LAYER_CONFIG_RUNTIME_VERSION_MSG = "required for the base layer (e.g. 3.10)"
 LAYER_CONFIG_BASE_DIR_MSG = "squashfs_layer_dirs.base or pre_built_layer_paths is required"
-LAYER_CONFIG_FLYT_DIR_MSG = "squashfs_layer_dirs.flyt is required unless pre_built_layer_paths bring flyt"
+LAYER_CONFIG_FLYT_DIR_MSG = "squashfs_layer_dirs.flyt is required"
 
 
 def require_layer_config(config: FlytConfig) -> None:
     """Raise if the layers of the profile cannot be named."""
-    if config.pre_built_layer_paths:
-        return
-    if not config.squashfs_layer_dirs.get("base"):
+    if not config.pre_built_layer_paths and not config.squashfs_layer_dirs.get("base"):
         raise ValueError(f"{LAYER_CONFIG_BASE_DIR_MSG}.")
     if not config.squashfs_layer_dirs.get("flyt"):
         raise ValueError(f"{LAYER_CONFIG_FLYT_DIR_MSG}.")
+    if config.pre_built_layer_paths:
+        return
     if not (config.flink_version or "").strip():
         raise ValueError(f"flink_version is {LAYER_CONFIG_FLINK_VERSION_MSG}.")
     if not (config.runtime_python_version or "").strip():

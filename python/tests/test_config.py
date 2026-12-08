@@ -140,7 +140,11 @@ BASE = dict(
 
 def test_require_layer_config_ok():
     require_layer_config(FlytConfig(**BASE, runtime_python_version="3.10"))
-    require_layer_config(FlytConfig(pre_built_layer_paths=["//porto/base"]))
+    # a pre-built base still takes flyt's own layer
+    flyt_dir = {"flyt": "//home/flyt/layers/flyt"}
+    require_layer_config(FlytConfig(pre_built_layer_paths=["//porto/base"], squashfs_layer_dirs=flyt_dir))
+    with pytest.raises(ValueError, match="squashfs_layer_dirs.flyt is required"):
+        require_layer_config(FlytConfig(pre_built_layer_paths=["//porto/base"]))
 
 
 def test_require_layer_config_missing_base_dir():
