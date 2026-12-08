@@ -302,10 +302,13 @@ def environment_publish(ctx: click.Context, file: Optional[Path], path: Optional
     proxy, _ = _resolve_connection(profile_data, None, None)
     yt_client = make_yt_client(proxy)
     path = (path or "").strip() or environment_path(profile_data)
-    if not file and yt_client.exists(path):
-        raise click.ClickException(f"Cluster environment {path} exists; pass a file to replace it.")
-    yt_client.create("document", path, recursive=True, ignore_existing=True)
-    yt_client.set(path, document)
+    # one request either way: a run never reads a half-written document
+    if yt_client.exists(path):
+        if not file:
+            raise click.ClickException(f"Cluster environment {path} exists; pass a file to replace it.")
+        yt_client.set(path, document)
+    else:
+        yt_client.create("document", path, recursive=True, attributes={"value": document})
     click.echo(f"Cluster environment: {path}")
 
 

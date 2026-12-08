@@ -576,8 +576,8 @@ def test_environment_publish_validates_and_writes_the_document(monkeypatch, tmp_
         def exists(self, path):
             return path in existing
 
-        def create(self, node_type, path, recursive, ignore_existing):
-            calls.append(("create", node_type, path))
+        def create(self, node_type, path, recursive, attributes):
+            calls.append(("create", node_type, path, attributes))
 
         def set(self, path, value):
             calls.append(("set", path, value))
@@ -595,7 +595,14 @@ def test_environment_publish_validates_and_writes_the_document(monkeypatch, tmp_
         "extra_environment": {"JAVA_HOME": "/jdk"},
         "version": 1,
     }
-    assert calls == [("create", "document", "//sys/flink/environment"), ("set", "//sys/flink/environment", document)]
+    # a new document is created with its value, an existing one is replaced: one request either way
+    assert calls == [("create", "document", "//sys/flink/environment", {"value": document})]
+    calls.clear()
+    existing.add("//sys/flink/environment")
+    result = CliRunner().invoke(cli, ["environment", "publish", str(env)], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert calls == [("set", "//sys/flink/environment", document)]
+    existing.clear()
 
     calls.clear()
     env.write_text("proxy: http://x\n", encoding="utf-8")
@@ -612,7 +619,8 @@ def test_environment_publish_validates_and_writes_the_document(monkeypatch, tmp_
     # no file: the starter environment, only for a cluster that has none
     result = CliRunner().invoke(cli, ["environment", "publish"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
-    assert calls[-1] == ("set", "//sys/flink/environment", {**STARTER_ENVIRONMENT, "version": 1})
+    starter = {"value": {**STARTER_ENVIRONMENT, "version": 1}}
+    assert calls == [("create", "document", "//sys/flink/environment", starter)]
     calls.clear()
     existing.add("//sys/flink/environment")
     result = CliRunner().invoke(cli, ["environment", "publish"], catch_exceptions=False)
