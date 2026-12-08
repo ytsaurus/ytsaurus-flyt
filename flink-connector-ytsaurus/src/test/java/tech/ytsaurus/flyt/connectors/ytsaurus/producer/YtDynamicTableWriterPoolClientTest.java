@@ -216,6 +216,24 @@ public class YtDynamicTableWriterPoolClientTest {
                 client.transactions().getCommittedRows());
     }
 
+    /**
+     * Writers share the pool's client and never close it; the pool closes it exactly once.
+     */
+    @SneakyThrows
+    @Test
+    void testClientClosedOnceByPool() {
+        TestYtClient<BasicEmulatingNodeComponent, StubFailingCountingTransactionComponent> client =
+                Mockito.spy(makeTestClient());
+        try (YtDynamicTableWriterPool pool = makePool(CountingTestYtClientPool.ofSingle(client))) {
+            partitionedData(10_000, 20).forEach(pair -> pool.write(pair.getKey(), pair.getValue()));
+            Assertions.assertEquals(20, pool.getCachedWritersCount());
+            pool.finish();
+            Mockito.verify(client, Mockito.never()).close();
+        }
+        Mockito.verify(client, Mockito.times(1)).close();
+        Assertions.assertEquals(10_000, client.transactions().getCommittedRows());
+    }
+
     @SneakyThrows
     @Disabled("slow, manual only")
     @Test
@@ -336,7 +354,7 @@ public class YtDynamicTableWriterPoolClientTest {
         return YtDynamicTableWriterPool.builder()
                 .cacheTtl(settings.getCacheTtl())
                 .cacheTicker(settings.getCacheTicker())
-                .clientSupplier(settings.getClientPool()::produce)
+                .client(settings.getClientPool().produce())
                 .ytConverter(ytConverter.createConverter(settings.getLogicalType(),
                         YTreeTextSerializer.deserialize(settings.getSchema())))
                 .path(ComplexYtPath.builder().basePath("//home/ytsaurus/flink").tableName("tests").build())

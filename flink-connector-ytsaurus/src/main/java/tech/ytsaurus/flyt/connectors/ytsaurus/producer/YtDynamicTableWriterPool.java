@@ -1,7 +1,6 @@
 package tech.ytsaurus.flyt.connectors.ytsaurus.producer;
 
 import java.io.Closeable;
-import java.io.Serializable;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -12,7 +11,6 @@ import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 import javax.annotation.Nullable;
 
@@ -49,17 +47,15 @@ import tech.ytsaurus.flyt.connectors.ytsaurus.common.providers.reshard.ReshardPr
 import tech.ytsaurus.flyt.connectors.ytsaurus.producer.converters.RowDataToYtListConverters;
 
 @Slf4j
-public class YtDynamicTableWriterPool implements Serializable, Closeable {
-    private static final long serialVersionUID = 1L;
-
+public class YtDynamicTableWriterPool implements Closeable {
     private static final Duration CACHE_TTL = Duration.ofMinutes(2);
     private static final Duration PINNED = Duration.ofNanos(Long.MAX_VALUE);
 
-    private final transient Supplier<YTsaurusClient> clientSupplier;
-    private final transient Cache<String, YtDynamicTableWriter> cache;
-    private final transient ScheduledExecutorService cacheExecutor;
+    private final YTsaurusClient client;
+    private final Cache<String, YtDynamicTableWriter> cache;
+    private final ScheduledExecutorService cacheExecutor;
 
-    private final transient Map<String, MetricsSupplier> metricsSuppliers;
+    private final Map<String, MetricsSupplier> metricsSuppliers;
 
     private final String ysonSchemaString;
     private final ComplexYtPath path;
@@ -83,7 +79,7 @@ public class YtDynamicTableWriterPool implements Serializable, Closeable {
 
     @Builder
     @SuppressWarnings("checkstyle:ParameterNumber")
-    private YtDynamicTableWriterPool(Supplier<YTsaurusClient> clientSupplier,
+    private YtDynamicTableWriterPool(YTsaurusClient client,
                                      RowDataToYtListConverters.RowDataToYtMapConverter ytConverter,
                                      ComplexYtPath path,
                                      String ysonSchemaString,
@@ -98,7 +94,7 @@ public class YtDynamicTableWriterPool implements Serializable, Closeable {
                                      @Nullable DataMetricsConfig dataMetricsConfig,
                                      @Nullable Duration cacheTtl,
                                      @Nullable Ticker cacheTicker) {
-        this.clientSupplier = clientSupplier;
+        this.client = client;
         this.ysonSchemaString = ysonSchemaString;
         this.path = path;
         this.trackableField = trackableField;
@@ -200,6 +196,15 @@ public class YtDynamicTableWriterPool implements Serializable, Closeable {
             cache.invalidateAll();
             cacheExecutor.shutdownNow();
             dataMetrics.close();
+            closeClient();
+        }
+    }
+
+    private void closeClient() {
+        try {
+            client.close();
+        } catch (Exception e) {
+            log.error("Error closing YT client of writer pool at '{}'", path.getBasePath(), e);
         }
     }
 
@@ -253,17 +258,15 @@ public class YtDynamicTableWriterPool implements Serializable, Closeable {
     }
 
     public void createBasePathMapNode() {
-        try (YTsaurusClient client = clientSupplier.get()) {
-            boolean mapNodeExists = client.existsNode(path.getBasePath()).join();
-            if (!mapNodeExists) {
-                client.createNode(
-                                CreateNode.builder()
-                                        .setPath(YPath.simple(path.getBasePath()))
-                                        .setType(CypressNodeType.MAP)
-                                        .setRecursive(true)
-                                        .build())
-                        .join();
-            }
+        boolean mapNodeExists = client.existsNode(path.getBasePath()).join();
+        if (!mapNodeExists) {
+            client.createNode(
+                            CreateNode.builder()
+                                    .setPath(YPath.simple(path.getBasePath()))
+                                    .setType(CypressNodeType.MAP)
+                                    .setRecursive(true)
+                                    .build())
+                    .join();
         }
     }
 
@@ -295,7 +298,7 @@ public class YtDynamicTableWriterPool implements Serializable, Closeable {
 
         WriterYtInfo ytInfo = new WriterYtInfo(
                 tablePath,
-                clientSupplier.get(),
+                client,
                 ysonSchemaString);
 
         ExponentialBackoffRetryStrategy locksRetryStrategy = new ExponentialBackoffRetryStrategy(

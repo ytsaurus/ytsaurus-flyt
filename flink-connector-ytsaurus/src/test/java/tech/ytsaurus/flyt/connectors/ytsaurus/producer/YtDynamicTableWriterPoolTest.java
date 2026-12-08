@@ -96,7 +96,7 @@ public class YtDynamicTableWriterPoolTest {
     private YtDynamicTableWriterPool makePool(ComplexYtPath path, String schema, LogicalType logicalType) {
         RowDataToYtListConverters ytConverter = new RowDataToYtListConverters(TimestampFormat.ISO_8601);
         return YtDynamicTableWriterPool.builder()
-                .clientSupplier(() -> mockedClient)
+                .client(mockedClient)
                 .ytConverter(ytConverter.createConverter(logicalType, YTreeTextSerializer.deserialize(schema)))
                 .path(path)
                 .ysonSchemaString(schema)
