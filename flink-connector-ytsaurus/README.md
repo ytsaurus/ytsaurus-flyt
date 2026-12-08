@@ -52,7 +52,7 @@ Maven
 <dependency>
     <groupId>tech.ytsaurus.flyt.connectors.ytsaurus</groupId>
     <artifactId>flink-connector-ytsaurus</artifactId>
-    <version>1.13.1</version>
+    <version>1.13.2</version>
     <classifier>all</classifier>
 </dependency>
 ```
@@ -60,7 +60,7 @@ Maven
 Gradle
 
 ```kotlin
-implementation("tech.ytsaurus.flyt.connectors.ytsaurus:flink-connector-ytsaurus:1.13.1:all")
+implementation("tech.ytsaurus.flyt.connectors.ytsaurus:flink-connector-ytsaurus:1.13.2:all")
 ```
 
 ## Building from Source
