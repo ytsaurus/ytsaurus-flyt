@@ -1000,10 +1000,11 @@ The shared writer uses `rows-in-modification-limit` for the size of each modific
 and `rows-in-transaction-limit` as the commit threshold. It checks these thresholds
 before buffering the next row. A transaction can exceed its threshold because
 modifications are sent as a whole. Modifications of a transaction are sent without
-waiting for each other. With `preserve-write-order` enabled (the default), they carry
-sequence numbers, so YTsaurus applies them in input order unless
-`enable_modify_rows_request_reordering` is disabled on the RPC proxies. Setting it to
-`false` sends them unnumbered, and the proxy applies them in arrival order.
+waiting for each other. With `preserve-write-order` enabled (the default), the sink
+numbers them so that YTsaurus applies them in input order. With
+`'preserve-write-order' = 'false'`, they are sent unnumbered and the RPC proxy applies
+them in arrival order. The proxy uses the numbers only if its
+`enable_modify_rows_request_reordering` option is enabled, which is the default.
 Checkpoints and the end of bounded input flush
 and commit all pending rows. Background modification flushing and
 transaction commits use `flush-modification-period` and `commit-transaction-period`,
