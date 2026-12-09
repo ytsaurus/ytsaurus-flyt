@@ -268,7 +268,8 @@ class YtDynamicTableWriterTest {
         verify(dataMetrics, times(3)).onRecord(any(RowData.class));
         verify(dataMetrics, times(2)).onCommit();
         verify(transaction, times(2)).commit();
-        verify(ytClient).close();
+        // the pool owns the shared client; a writer never closes it
+        verify(ytClient, never()).close();
         assertThat(recordedMetrics.getMetric("sumCommittedRows").get()).isEqualTo(3);
         assertThat(recordedMetrics.getMetric("sumFailedRows").get()).isZero();
         assertThat(recordedMetrics.getMetric("lastCommitTimestamp").get()).isEqualTo(-1);
