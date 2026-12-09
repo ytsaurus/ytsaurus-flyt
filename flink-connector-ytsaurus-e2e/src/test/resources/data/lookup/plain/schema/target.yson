@@ -1,0 +1,6 @@
+[
+    {"name"="str_value"; "type"="string"; "sort_order"="ascending"};
+    {"name"="str_value_extended"; "type"="string"};
+    {"name"="int_value"; "type"="int64"};
+    {"name"="double_value"; "type"="double"}
+]

@@ -1,0 +1,12 @@
+{
+    "2024-11-29"=[
+        {"id"=1;"created_at"="2024-11-29T10:28:49";"str_value"="banana";};
+    ];
+    "2024-12-01"=[
+        {"id"=2;"created_at"="2024-12-01T10:28:49";"str_value"="apple";};
+        {"id"=3;"created_at"="2024-12-01T10:30:49";"str_value"="pineapple";};
+    ];
+    "2024-12-02"=[
+        {"id"=4;"created_at"="2024-12-02T10:30:49";"str_value"="orange";};
+    ];
+}

@@ -82,6 +82,19 @@ cd ytsaurus-flyt
 ls flink-connector-ytsaurus/build/libs
 ```
 
+### End-to-End Tests
+
+The `flink-connector-ytsaurus-e2e` module runs Flink jobs against a local YTsaurus cluster
+(`ghcr.io/ytsaurus/local`) and a Flink cluster in Docker containers. The tests need Docker
+and are skipped unless enabled:
+
+```bash
+./gradlew :flink-connector-ytsaurus-e2e:test -Pe2e.enabled=true
+```
+
+With `-Pe2e.interactive=true`, the tests also start the YTsaurus web interface and open
+the jobs and tables they check in a browser. `-Pe2e.logLevel=DEBUG` changes the log level.
+
 ### Queue Sink Integration Tests
 
 Run against a local YTsaurus cluster with authentication disabled and reachable HTTP/RPC proxies:

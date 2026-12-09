@@ -1,0 +1,4 @@
+{
+  "partitionKey": "created_at",
+  "partitionScale": "DAY"
+}

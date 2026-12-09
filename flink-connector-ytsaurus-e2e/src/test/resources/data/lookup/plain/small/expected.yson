@@ -1,0 +1,4 @@
+[
+    {"str_value"="1"; "str_value_extended"="one"; "int_value"=1; "double_value"=1.234;};
+    {"str_value"="2"; "str_value_extended"="two"; "int_value"=1; "double_value"=1.234;};
+]

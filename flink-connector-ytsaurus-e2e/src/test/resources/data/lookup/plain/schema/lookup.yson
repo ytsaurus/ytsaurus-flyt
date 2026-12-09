@@ -1,0 +1,4 @@
+[
+    {"name"="lookup_str_value";"type"="string";"sort_order"="ascending";};
+    {"name"="str_value_extended";"type"="string";};
+]
