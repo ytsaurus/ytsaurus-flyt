@@ -1,4 +1,4 @@
-package tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue;
+package tech.ytsaurus.flyt.connectors.ytsaurus.e2e.drivers;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,13 +33,15 @@ import org.apache.flink.table.runtime.connector.sink.SinkRuntimeProviderContext;
 import org.apache.flink.table.runtime.typeutils.InternalTypeInfo;
 import org.apache.flink.table.runtime.typeutils.RowDataSerializer;
 import org.apache.flink.table.types.logical.RowType;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import tech.ytsaurus.client.TestcontainersProxySelector;
 import tech.ytsaurus.client.YTsaurusClient;
 import tech.ytsaurus.client.request.CreateNode;
 import tech.ytsaurus.client.request.MountTable;
@@ -58,15 +60,15 @@ import tech.ytsaurus.ysontree.YTreeMapNode;
 import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.JsonNode;
 import org.apache.flink.shaded.jackson2.com.fasterxml.jackson.databind.ObjectMapper;
 
-import tech.ytsaurus.flyt.connectors.ytsaurus.common.credentials.OAuthCredentialsConfig;
+import tech.ytsaurus.flyt.connectors.ytsaurus.e2e.drivers.test.FlinkE2EYTBaseTest;
+import tech.ytsaurus.flyt.connectors.ytsaurus.producer.queue.YtQueueWriteMode;
 import tech.ytsaurus.flyt.connectors.ytsaurus.utils.YtUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Runs against an explicitly selected local YTsaurus cluster with authentication disabled. */
-@EnabledIfEnvironmentVariable(named = "YT_QUEUE_TEST_PROXY", matches = ".+")
+/** Runs Flink jobs in the test JVM. */
 @Timeout(120)
-class YtQueueSinkIntegrationTest {
+class YtQueueSinkE2ETest extends FlinkE2EYTBaseTest {
     private static final int ROW_COUNT = 7;
     private static final RowType ROW_TYPE = (RowType) DataTypes.ROW(
             DataTypes.FIELD("id", DataTypes.BIGINT()),
@@ -79,21 +81,29 @@ class YtQueueSinkIntegrationTest {
             .addValue("payload", ColumnValueType.STRING)
             .build();
 
-    private String proxy;
     private String queuePath;
     private YTsaurusClient client;
     private boolean queueCreated;
     private boolean queueMounted;
 
+    @BeforeAll
+    static void useRpcProxyPublishedOnHost() {
+        System.setProperty(YtUtils.RPC_PROXY_SELECTOR_CLASS_PROPERTY, TestcontainersProxySelector.class.getName());
+    }
+
+    @AfterAll
+    static void resetRpcProxySelector() {
+        System.clearProperty(YtUtils.RPC_PROXY_SELECTOR_CLASS_PROPERTY);
+    }
+
     @BeforeEach
-    void setUp() {
-        proxy = System.getenv("YT_QUEUE_TEST_PROXY");
+    void createClient() {
         queuePath = "//tmp/flyt_queue_sink_v2_" + UUID.randomUUID().toString().replace("-", "");
-        client = YtUtils.makeYtClient(proxy, new OAuthCredentialsConfig("root", "local-test"), false);
+        client = makeClient();
     }
 
     @AfterEach
-    void tearDown() throws Exception {
+    void removeQueue() throws Exception {
         if (client != null) {
             try {
                 if (queueMounted) {
@@ -132,8 +142,7 @@ class YtQueueSinkIntegrationTest {
                 assertThat(payload.get("name").textValue()).isEqualTo(name(id));
             }
         }
-        // Asynchronous modifications in one transaction may reach YT in a different order.
-        assertThat(ids).containsExactlyInAnyOrderElementsOf(
+        assertThat(ids).containsExactlyElementsOf(
                 LongStream.rangeClosed(1, ROW_COUNT).boxed().collect(Collectors.toList()));
     }
 
@@ -204,7 +213,7 @@ class YtQueueSinkIntegrationTest {
         configuration.setString("restart-strategy.type", "none");
         StreamExecutionEnvironment environment =
                 StreamExecutionEnvironment.createLocalEnvironment(parallelism, configuration);
-        List<RowData> input = LongStream.rangeClosed(1, ROW_COUNT).mapToObj(YtQueueSinkIntegrationTest::row)
+        List<RowData> input = LongStream.rangeClosed(1, ROW_COUNT).mapToObj(YtQueueSinkE2ETest::row)
                 .collect(Collectors.toList());
         environment.fromCollection(input, InternalTypeInfo.of(ROW_TYPE)).sinkTo(sink);
         environment.execute("YT queue Sink V2 integration");
@@ -213,7 +222,7 @@ class YtQueueSinkIntegrationTest {
     private Sink<RowData> createSink(YtQueueWriteMode mode, boolean bounded, TableDistribution distribution) {
         Map<String, String> options = new HashMap<>();
         options.put("connector", "ytsaurus-queue");
-        options.put("proxy", proxy);
+        options.put("proxy", YT.getProxyURLForHost());
         options.put("path", queuePath);
         options.put("credentials-source", "options");
         options.put("username", "root");
