@@ -59,6 +59,7 @@ class YTsaurusQueueSinkFactoryTest {
         options.put("flush-modification-period", "250 ms");
         options.put("commit-transaction-period", "2 s");
         options.put("transaction-timeout", "30 s");
+        options.put("preserve-write-order", "false");
         options.put("sink.parallelism", "3");
         DynamicTableSink sink = createSink(options);
 
@@ -72,6 +73,7 @@ class YTsaurusQueueSinkFactoryTest {
             assertThat(current).extracting("writerOptions.flushModificationPeriod").isEqualTo(Duration.ofMillis(250));
             assertThat(current).extracting("writerOptions.commitTransactionPeriod").isEqualTo(Duration.ofSeconds(2));
             assertThat(current).extracting("writerOptions.transactionTimeout").isEqualTo(Duration.ofSeconds(30));
+            assertThat(current).extracting("writerOptions.preserveWriteOrder").isEqualTo(false);
             assertThat(current).extracting("writerOptions.partitioner").isNull();
             SinkV2Provider provider = (SinkV2Provider) current.getSinkRuntimeProvider(
                     mock(DynamicTableSink.Context.class));
@@ -90,6 +92,7 @@ class YTsaurusQueueSinkFactoryTest {
         assertThat(sink).extracting("writerOptions.flushModificationPeriod").isEqualTo(Duration.ofSeconds(1));
         assertThat(sink).extracting("writerOptions.commitTransactionPeriod").isEqualTo(Duration.ofSeconds(10));
         assertThat(sink).extracting("writerOptions.transactionTimeout").isEqualTo(Duration.ofMinutes(5));
+        assertThat(sink).extracting("writerOptions.preserveWriteOrder").isEqualTo(true);
     }
 
     @ParameterizedTest

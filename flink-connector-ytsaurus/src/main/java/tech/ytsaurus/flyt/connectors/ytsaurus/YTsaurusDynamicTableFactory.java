@@ -83,6 +83,7 @@ import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtConnectorOptions.P
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtConnectorOptions.PARTITION_TTL_IN_DAYS_FROM_CREATION;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtConnectorOptions.PATH;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtConnectorOptions.PATH_MAP;
+import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtConnectorOptions.PRESERVE_WRITE_ORDER;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtConnectorOptions.PRIMARY_MEDIUM;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtConnectorOptions.PROXY;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtConnectorOptions.PROXY_ROLE;
@@ -187,6 +188,7 @@ public class YTsaurusDynamicTableFactory implements DynamicTableSinkFactory, Dyn
         options.getOptional(MOUNT_MODE).ifPresent(builder::mountMode);
         options.getOptional(PROXY_ROLE).ifPresent(builder::proxyRole);
         options.getOptional(TRANSACTION_ATOMICITY).ifPresent(builder::atomicity);
+        options.getOptional(PRESERVE_WRITE_ORDER).ifPresent(builder::preserveWriteOrder);
 
         //locks
         String locksProvider = options.get(LockConfigOptions.LOCKS_PROVIDER);
@@ -282,6 +284,7 @@ public class YTsaurusDynamicTableFactory implements DynamicTableSinkFactory, Dyn
                 PROXY_ROLE,
                 USE_TLS,
                 TRANSACTION_ATOMICITY,
+                PRESERVE_WRITE_ORDER,
                 YT_CUSTOM_ATTRIBUTES,
                 FactoryUtil.SINK_PARALLELISM,
                 LookupOptions.CACHE_TYPE,

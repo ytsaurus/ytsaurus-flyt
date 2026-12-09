@@ -36,7 +36,6 @@ import tech.ytsaurus.client.YTsaurusClient;
 import tech.ytsaurus.client.request.Atomicity;
 import tech.ytsaurus.client.request.ModifyRowsRequest;
 import tech.ytsaurus.client.request.StartTransaction;
-import tech.ytsaurus.client.rpc.RpcClientRequestBuilder;
 import tech.ytsaurus.core.tables.ColumnValueType;
 import tech.ytsaurus.core.tables.TableSchema;
 import tech.ytsaurus.rpcproxy.TReqModifyRows;
@@ -188,6 +187,19 @@ class YtBufferedTransactionWriterTest {
         assertThat(sequenceNumbers(transaction)).containsExactly(0L, 1L, 2L);
         assertThat(rowIds(requests(next))).containsExactly(6L);
         assertThat(sequenceNumbers(next)).containsExactly(0L);
+    }
+
+    @Test
+    void modificationsAreSentUnnumberedWhenWriteOrderIsNotPreserved() throws Exception {
+        YtBufferedTransactionWriter writer = newWriter(2, 10, noRetry(), () -> { }, () -> { }, null, false);
+        for (Map<String, ?> row : List.of(row(1), row(2), row(3))) {
+            writer.write(() -> row);
+        }
+        writer.flush();
+
+        assertThat(rowIds(requests(transaction))).containsExactly(1L, 2L, 3L);
+        assertThat(requests(transaction)).hasSize(2)
+                .noneMatch(request -> ModifyRowsRequestBodies.body(request).hasSequenceNumber());
     }
 
     @Test
@@ -535,6 +547,7 @@ class YtBufferedTransactionWriterTest {
                 .commitTransactionPeriod(commitPeriod)
                 .flushModificationPeriod(flushPeriod)
                 .atomicity(Atomicity.Full)
+                .preserveWriteOrder(true)
                 .retryStrategy(noRetry())
                 .onCommitSuccess(() -> { })
                 .onTransactionCommitted(() -> { })
@@ -550,6 +563,14 @@ class YtBufferedTransactionWriterTest {
     private YtBufferedTransactionWriter newWriter(int modificationLimit, int transactionLimit,
                                                  RetryStrategy retries, Runnable onCommitSuccess,
                                                  Runnable onTransactionCommitted, Runnable commitListener) {
+        return newWriter(modificationLimit, transactionLimit, retries, onCommitSuccess, onTransactionCommitted,
+                commitListener, true);
+    }
+
+    private YtBufferedTransactionWriter newWriter(int modificationLimit, int transactionLimit,
+                                                 RetryStrategy retries, Runnable onCommitSuccess,
+                                                 Runnable onTransactionCommitted, Runnable commitListener,
+                                                 boolean preserveWriteOrder) {
         return YtBufferedTransactionWriter.builder()
                 .client(client)
                 .path(PATH)
@@ -560,6 +581,7 @@ class YtBufferedTransactionWriterTest {
                 .commitTransactionPeriod(COMMIT_PERIOD)
                 .flushModificationPeriod(FLUSH_PERIOD)
                 .atomicity(Atomicity.Full)
+                .preserveWriteOrder(preserveWriteOrder)
                 .retryStrategy(retries)
                 .onCommitSuccess(onCommitSuccess)
                 .onTransactionCommitted(onTransactionCommitted)
@@ -605,14 +627,9 @@ class YtBufferedTransactionWriterTest {
         return captor.getAllValues();
     }
 
-    @SuppressWarnings("unchecked")
     private static List<Long> sequenceNumbers(ApiServiceTransaction value) {
         return requests(value).stream().map(request -> {
-            TReqModifyRows.Builder body = TReqModifyRows.newBuilder();
-            RpcClientRequestBuilder<TReqModifyRows.Builder, ?> builder = mock(RpcClientRequestBuilder.class);
-            when(builder.body()).thenReturn(body);
-            when(builder.attachments()).thenReturn(new ArrayList<>());
-            request.serializeRowsetTo(builder);
+            TReqModifyRows.Builder body = ModifyRowsRequestBodies.body(request);
             assertThat(body.hasSequenceNumber()).isTrue();
             return body.getSequenceNumber();
         }).collect(Collectors.toList());

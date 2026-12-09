@@ -22,6 +22,7 @@ public final class YtQueueWriterOptions implements Serializable {
     private final Duration transactionTimeout;
     @Nullable
     private final YtQueueHashPartitioner partitioner;
+    private final boolean preserveWriteOrder;
 
     public YtQueueWriterOptions(
             int rowsInModificationLimit,
@@ -30,6 +31,18 @@ public final class YtQueueWriterOptions implements Serializable {
             Duration commitTransactionPeriod,
             Duration transactionTimeout,
             @Nullable YtQueueHashPartitioner partitioner) {
+        this(rowsInModificationLimit, rowsInTransactionLimit, flushModificationPeriod, commitTransactionPeriod,
+                transactionTimeout, partitioner, true);
+    }
+
+    public YtQueueWriterOptions(
+            int rowsInModificationLimit,
+            int rowsInTransactionLimit,
+            Duration flushModificationPeriod,
+            Duration commitTransactionPeriod,
+            Duration transactionTimeout,
+            @Nullable YtQueueHashPartitioner partitioner,
+            boolean preserveWriteOrder) {
         if (rowsInModificationLimit <= 0) {
             throw new IllegalArgumentException("'rows-in-modification-limit' must be greater than zero");
         }
@@ -53,6 +66,7 @@ public final class YtQueueWriterOptions implements Serializable {
         this.commitTransactionPeriod = commitTransactionPeriod;
         this.transactionTimeout = transactionTimeout;
         this.partitioner = partitioner;
+        this.preserveWriteOrder = preserveWriteOrder;
     }
 
     private static void validateDuration(Duration value, String name, boolean allowZero) {

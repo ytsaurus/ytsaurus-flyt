@@ -45,6 +45,7 @@ public final class YtBufferedTransactionWriter {
     private final Duration flushModificationPeriod;
     private final Duration transactionTimeout;
     private final Atomicity atomicity;
+    private final boolean preserveWriteOrder;
     private final RetryStrategy retryStrategy;
     private final Runnable onCommitSuccess;
     private final Runnable onTransactionCommitted;
@@ -83,6 +84,7 @@ public final class YtBufferedTransactionWriter {
             Duration flushModificationPeriod,
             Duration transactionTimeout,
             Atomicity atomicity,
+            boolean preserveWriteOrder,
             RetryStrategy retryStrategy,
             Runnable onCommitSuccess,
             Runnable onTransactionCommitted,
@@ -96,6 +98,7 @@ public final class YtBufferedTransactionWriter {
         this.flushModificationPeriod = flushModificationPeriod;
         this.transactionTimeout = transactionTimeout;
         this.atomicity = atomicity;
+        this.preserveWriteOrder = preserveWriteOrder;
         this.retryStrategy = retryStrategy;
         this.onCommitSuccess = onCommitSuccess;
         this.onTransactionCommitted = onTransactionCommitted;
@@ -254,7 +257,9 @@ public final class YtBufferedTransactionWriter {
     }
 
     private CompletableFuture<Void> sendModification(ModifyRowsRequest.Builder modification) {
-        return currentTransaction.modifyRows(new SequencedModifyRowsRequest(modification, nextModificationNumber++));
+        return currentTransaction.modifyRows(preserveWriteOrder
+                ? new SequencedModifyRowsRequest(modification, nextModificationNumber++)
+                : modification.build());
     }
 
     /**

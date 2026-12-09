@@ -24,6 +24,7 @@ class YtWriterOptionsTest {
         Assertions.assertThat(ytWriterOptions.getTransactionTimeout()).isEqualTo(Duration.of(5, ChronoUnit.MINUTES));
         Assertions.assertThat(ytWriterOptions.getRowsInModificationLimit()).isEqualTo(1_000);
         Assertions.assertThat(ytWriterOptions.getRowsInTransactionLimit()).isEqualTo(99_000);
+        Assertions.assertThat(ytWriterOptions.isPreserveWriteOrder()).isTrue();
     }
 
     @Test

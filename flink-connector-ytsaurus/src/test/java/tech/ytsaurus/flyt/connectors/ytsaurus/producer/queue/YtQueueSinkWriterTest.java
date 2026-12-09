@@ -54,6 +54,7 @@ import tech.ytsaurus.ysontree.YTreeNode;
 import tech.ytsaurus.flyt.connectors.ytsaurus.common.credentials.CredentialsProvider;
 import tech.ytsaurus.flyt.connectors.ytsaurus.common.credentials.OAuthCredentialsConfig;
 import tech.ytsaurus.flyt.connectors.ytsaurus.common.credentials.extractor.OptionsCredentialsProvider;
+import tech.ytsaurus.flyt.connectors.ytsaurus.producer.ModifyRowsRequestBodies;
 import tech.ytsaurus.flyt.connectors.ytsaurus.producer.YtBufferedTransactionWriter;
 import tech.ytsaurus.flyt.connectors.ytsaurus.utils.YtUtils;
 import tech.ytsaurus.flyt.formats.yson.YsonRowDataSerializationSchema;
@@ -191,6 +192,17 @@ class YtQueueSinkWriterTest {
         assertThat(records.get(0).getOrThrow("value").bytesValue()).containsExactly((byte) 1);
         assertThat(records.get(1).getOrThrow("value").bytesValue()).containsExactly((byte) 2);
         assertThat(request.getSchema().findColumn("$tablet_index")).isEqualTo(-1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void numbersModificationsOnlyWhenPreservingWriteOrder(boolean preserveWriteOrder) throws Exception {
+        YtQueueSinkWriter sink = openWriter(YtQueueWriteMode.ROW, ysonSerializer(), new YtQueueWriterOptions(
+                10, 10, Duration.ZERO, Duration.ZERO, Duration.ofSeconds(5), null, preserveWriteOrder));
+        sink.write(row(1, "first"), null);
+        sink.flush(false);
+
+        assertThat(ModifyRowsRequestBodies.body(writtenRequest()).hasSequenceNumber()).isEqualTo(preserveWriteOrder);
     }
 
     @Test

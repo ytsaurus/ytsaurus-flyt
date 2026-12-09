@@ -274,6 +274,7 @@ The YTsaurus connector supports a wide range of configuration options to customi
 | `commit-transaction-period` | Duration | - | Period for committing transactions |
 | `transaction-timeout` | Duration | - | Transaction timeout |
 | `transaction-atomicity` | Enum | - | Transaction atomicity level |
+| `preserve-write-order` | Boolean | `true` | Number the modifications of a transaction so that YTsaurus applies them in input order; `false` sends them unnumbered |
 | `rows-in-transaction-limit` | Integer | - | Maximum rows per transaction |
 | `rows-in-modification-limit` | Integer | - | Maximum rows per modification |
 | `retry-strategy` | Enum | `EXPONENTIAL` | Retry strategy (`EXPONENTIAL`, `NO_RETRY`) |
@@ -999,8 +1000,10 @@ The shared writer uses `rows-in-modification-limit` for the size of each modific
 and `rows-in-transaction-limit` as the commit threshold. It checks these thresholds
 before buffering the next row. A transaction can exceed its threshold because
 modifications are sent as a whole. Modifications of a transaction are sent without
-waiting for each other and carry sequence numbers, so YTsaurus applies them in input
-order unless `enable_modify_rows_request_reordering` is disabled on the RPC proxies.
+waiting for each other. With `preserve-write-order` enabled (the default), they carry
+sequence numbers, so YTsaurus applies them in input order unless
+`enable_modify_rows_request_reordering` is disabled on the RPC proxies. Setting it to
+`false` sends them unnumbered, and the proxy applies them in arrival order.
 Checkpoints and the end of bounded input flush
 and commit all pending rows. Background modification flushing and
 transaction commits use `flush-modification-period` and `commit-transaction-period`,
@@ -1041,6 +1044,7 @@ Credentials are resolved on the task at runtime.
 | `flush-modification-period` | Duration | `1 s` | Period for sending buffered rows to the transaction; `0 ms` disables this background task |
 | `commit-transaction-period` | Duration | `10 s` | Transaction commit period; `0 ms` disables periodic commits |
 | `transaction-timeout` | Duration | `5 min` | Maximum wait for pending modifications before commit; at least `1 s`. Does not override RPC timeouts |
+| `preserve-write-order` | Boolean | `true` | Number the modifications of a transaction so that YTsaurus applies them in input order; `false` sends them unnumbered |
 | `retry-strategy` | Enum | `EXPONENTIAL` | Commit retry strategy: `EXPONENTIAL` or `NO_RETRY`; retries replay rows in a new transaction and may produce duplicates |
 | `sink.parallelism` | Integer | - | Optional positive Flink sink parallelism |
 

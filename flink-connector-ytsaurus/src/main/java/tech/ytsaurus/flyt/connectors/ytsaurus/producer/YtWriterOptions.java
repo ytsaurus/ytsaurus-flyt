@@ -34,6 +34,7 @@ public class YtWriterOptions implements Serializable {
     private int rowsInModificationLimit;
     private MountMode mountMode;
     private Atomicity atomicity;
+    private boolean preserveWriteOrder;
     private LocksConfig locksConfig;
     private String proxyRole;
 
@@ -45,6 +46,7 @@ public class YtWriterOptions implements Serializable {
                     int rowsInModificationLimit,
                     MountMode mountMode,
                     Atomicity atomicity,
+                    boolean preserveWriteOrder,
                     LocksConfig locksConfig,
                     String proxyRole) {
         this.commitTransactionPeriod = commitTransactionPeriod;
@@ -54,6 +56,7 @@ public class YtWriterOptions implements Serializable {
         this.rowsInModificationLimit = rowsInModificationLimit;
         this.mountMode = mountMode;
         this.atomicity = atomicity;
+        this.preserveWriteOrder = preserveWriteOrder;
         this.locksConfig = locksConfig;
         this.proxyRole = proxyRole;
     }
@@ -71,6 +74,7 @@ public class YtWriterOptions implements Serializable {
         private int rowsInModificationLimit = DEFAULT_ROWS_IN_MODIFICATION_LIMIT;
         private MountMode mountMode = MountMode.ALWAYS;
         private Atomicity atomicity = DEFAULT_ATOMICITY;
+        private boolean preserveWriteOrder = true;
         private LocksConfig locksConfig = new LocksConfig("noop", new Configuration());
         private String proxyRole;
 
@@ -112,6 +116,11 @@ public class YtWriterOptions implements Serializable {
             return this;
         }
 
+        public YtWriterOptionsBuilder preserveWriteOrder(boolean preserveWriteOrder) {
+            this.preserveWriteOrder = preserveWriteOrder;
+            return this;
+        }
+
         public YtWriterOptionsBuilder lockConfig(LocksConfig locksConfig) {
             this.locksConfig = locksConfig;
             return this;
@@ -126,7 +135,8 @@ public class YtWriterOptions implements Serializable {
             validate();
             YtWriterOptions ytWriterOptions = new YtWriterOptions(this.commitTransactionPeriod,
                     this.flushModificationPeriod, this.transactionTimeout, this.rowsInTransactionLimit,
-                    this.rowsInModificationLimit, this.mountMode, this.atomicity, this.locksConfig, this.proxyRole);
+                    this.rowsInModificationLimit, this.mountMode, this.atomicity, this.preserveWriteOrder,
+                    this.locksConfig, this.proxyRole);
             log.info("Successfully initialized  YtWriterOptions: {}", ytWriterOptions);
             return ytWriterOptions;
         }
