@@ -82,18 +82,6 @@ cd ytsaurus-flyt
 ls flink-connector-ytsaurus/build/libs
 ```
 
-### Queue Sink Integration Tests
-
-Run against a local YTsaurus cluster with authentication disabled and reachable HTTP/RPC proxies:
-
-```bash
-YT_QUEUE_TEST_PROXY=localhost:18000 ./gradlew :flink-connector-ytsaurus:test \
-  --tests '*YtQueueSinkIntegrationTest' --rerun-tasks
-```
-
-The tests run bounded Flink jobs for ROW/YSON and COLUMN/JSON and check checkpoint/close behavior against YTsaurus.
-They create and remove their own queues under `//tmp`. Without `YT_QUEUE_TEST_PROXY`, these tests are skipped.
-
 ## Quick Start Guide
 
 ### Step 1 - Installing YTsaurus
