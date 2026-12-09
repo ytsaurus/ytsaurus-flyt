@@ -5,12 +5,8 @@ import tech.ytsaurus.client.rpc.RpcClientRequestBuilder;
 import tech.ytsaurus.rpcproxy.TReqModifyRows;
 
 /**
- * Modification numbered within its transaction.
- *
- * <p>Modifications of a transaction are sent without waiting for each other and can reach the proxy out of
- * order. Unlike the C++ client, the Java SDK does not number them. With the numbers, the proxy applies the
- * modifications in the order they were sent. Numbering starts at zero in every transaction. The source id is
- * left unset because a transaction has a single writer.
+ * Modification with a sequence number, so the proxy applies the modifications of a transaction in order.
+ * The source id is not set: a transaction has a single writer.
  */
 final class SequencedModifyRowsRequest extends ModifyRowsRequest {
     private final long sequenceNumber;
