@@ -23,11 +23,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.util.concurrent.RetryStrategy;
 import tech.ytsaurus.client.ApiServiceTransaction;
+import tech.ytsaurus.client.DefaultSerializationResolver;
 import tech.ytsaurus.client.YTsaurusClient;
 import tech.ytsaurus.client.request.Atomicity;
 import tech.ytsaurus.client.request.ModifyRowsRequest;
+import tech.ytsaurus.client.request.PreparedModifyRowRequest;
 import tech.ytsaurus.client.request.StartTransaction;
 import tech.ytsaurus.client.request.TransactionType;
+import tech.ytsaurus.client.rpc.RpcCompression;
 import tech.ytsaurus.core.GUID;
 import tech.ytsaurus.core.tables.TableSchema;
 import tech.ytsaurus.flyt.connectors.ytsaurus.utils.FutureUtils;
@@ -35,6 +38,7 @@ import tech.ytsaurus.flyt.connectors.ytsaurus.utils.FutureUtils;
 @Slf4j
 public final class YtBufferedTransactionWriter {
     private static final int VALUE_METRIC_CLOSED = -1;
+    private static final RpcCompression NO_RPC_COMPRESSION = new RpcCompression();
 
     private final YTsaurusClient client;
     private final String path;
@@ -46,6 +50,7 @@ public final class YtBufferedTransactionWriter {
     private final Duration transactionTimeout;
     private final Atomicity atomicity;
     private final RetryStrategy retryStrategy;
+    private final boolean retainRowsForRetry;
     private final Runnable onCommitSuccess;
     private final Runnable onTransactionCommitted;
 
@@ -53,8 +58,7 @@ public final class YtBufferedTransactionWriter {
     private final Runnable commitListener;
 
     private List<CompletableFuture<Void>> transactionDataBuffer;
-    private final List<Map<String, ?>> uncommittedRows;
-    private final List<Map<String, ?>> unflushedRows;
+    private final List<PreparedModifyRowRequest> uncommittedModifications;
     private ApiServiceTransaction currentTransaction;
     private ModifyRowsRequest.Builder modificationBuffer;
     private final Lock commitTransactionLock;
@@ -96,13 +100,13 @@ public final class YtBufferedTransactionWriter {
         this.transactionTimeout = transactionTimeout;
         this.atomicity = atomicity;
         this.retryStrategy = retryStrategy;
+        this.retainRowsForRetry = retryStrategy.getNumRemainingRetries() > 0;
         this.onCommitSuccess = onCommitSuccess;
         this.onTransactionCommitted = onTransactionCommitted;
         this.commitListener = commitListener;
 
         transactionDataBuffer = new ArrayList<>();
-        uncommittedRows = new ArrayList<>(rowsInTransactionLimit + rowsInModificationLimit);
-        unflushedRows = new ArrayList<>(rowsInModificationLimit);
+        uncommittedModifications = new ArrayList<>();
         error = new AtomicReference<>();
         lastTransactionCommit = new AtomicLong(System.currentTimeMillis());
         lastModificationFlush = new AtomicLong(System.currentTimeMillis());
@@ -185,9 +189,7 @@ public final class YtBufferedTransactionWriter {
         }
         flushModificationLock.lock();
         try {
-            final Map<String, ?> row = rowSupplier.get();
-            modificationBuffer.addInsert(row);
-            unflushedRows.add(row);
+            modificationBuffer.addInsert(rowSupplier.get());
             rowsInBuffer.incrementAndGet();
         } finally {
             flushModificationLock.unlock();
@@ -275,7 +277,7 @@ public final class YtBufferedTransactionWriter {
             final GUID currentTransactionId = currentTransaction.getId();
             currentTransaction = null;
             lastTransactionCommit.set(System.currentTimeMillis());
-            uncommittedRows.clear();
+            uncommittedModifications.clear();
             int committedRows = rowsInTransaction.getAndSet(0);
             sumCommittedRows.getAndAdd(committedRows);
             onTransactionCommitted.run();
@@ -321,11 +323,32 @@ public final class YtBufferedTransactionWriter {
                 currentTransaction = createTransaction();
                 log.info("Start retry transaction {} for table {}", currentTransaction.getId(), path);
 
-                ModifyRowsRequest.Builder modifyRowRequestBuilder = createModifyRowRequestBuilder();
-                uncommittedRows.forEach(modifyRowRequestBuilder::addInsert);
-                currentTransaction.modifyRows(modifyRowRequestBuilder).join();
+                resendUncommittedModifications();
             }
         }
+    }
+
+    // Re-sends the same modification-sized batches as the normal write path: one huge request is
+    // more likely to fail again than the batches that already went through.
+    private void resendUncommittedModifications() {
+        List<CompletableFuture<Void>> modificationResults = new ArrayList<>(uncommittedModifications.size());
+        for (PreparedModifyRowRequest modification : uncommittedModifications) {
+            modificationResults.add(currentTransaction.modifyRows(modification));
+        }
+        log.info("Re-sent {} rows in {} batches to transaction {} for table {}",
+                rowsInTransaction.get(), modificationResults.size(), currentTransaction.getId(), path);
+        FutureUtils.allOf(modificationResults)
+                .orTimeout(transactionTimeout.getSeconds(), TimeUnit.SECONDS)
+                .join();
+    }
+
+    private PreparedModifyRowRequest prepareModification() {
+        return modificationBuffer.build().prepare(NO_RPC_COMPRESSION, DefaultSerializationResolver.getInstance());
+    }
+
+    @VisibleForTesting
+    int retainedRowsForRetry() {
+        return uncommittedModifications.stream().mapToInt(m -> m.getRowModificationTypes().size()).sum();
     }
 
     private void flushModification() {
@@ -336,12 +359,14 @@ public final class YtBufferedTransactionWriter {
                     currentTransaction = createTransaction();
                     log.info("Start transaction {} for table {}", currentTransaction.getId(), path);
                 }
-                CompletableFuture<Void> future = currentTransaction.modifyRows(modificationBuffer);
+                PreparedModifyRowRequest modification = prepareModification();
+                CompletableFuture<Void> future = currentTransaction.modifyRows(modification);
                 transactionDataBuffer.add(future);
                 lastModificationFlush.set(System.currentTimeMillis());
                 rowsInTransaction.updateAndGet(v -> v + modificationSize());
-                uncommittedRows.addAll(unflushedRows);
-                unflushedRows.clear();
+                if (retainRowsForRetry) {
+                    uncommittedModifications.add(modification);
+                }
                 resetModificationBuffer();
             }
         } finally {

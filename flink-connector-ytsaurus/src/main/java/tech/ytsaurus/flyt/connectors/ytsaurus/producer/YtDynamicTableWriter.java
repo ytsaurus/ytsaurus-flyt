@@ -329,6 +329,11 @@ public class YtDynamicTableWriter implements Serializable {
         return path.getFullPath();
     }
 
+    @VisibleForTesting
+    int retainedRowsForRetry() {
+        return bufferedWriter.retainedRowsForRetry();
+    }
+
     @SneakyThrows
     @VisibleForTesting
     void createAndMountTableIfNeeded() {
