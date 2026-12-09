@@ -218,7 +218,7 @@ class YtDynamicTableWriterTest {
         ApiServiceTransaction transaction = mock(ApiServiceTransaction.class);
         when(ytClient.startTransaction(any(StartTransaction.class)))
                 .thenReturn(CompletableFuture.completedFuture(transaction));
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(transaction.modifyRows(any(ModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(transaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
         DataMetricsWriterDelegate dataMetrics = mock(DataMetricsWriterDelegate.class);
@@ -250,7 +250,7 @@ class YtDynamicTableWriterTest {
         try {
             writer.write(GenericRowData.of(1L));
             writer.write(GenericRowData.of(2L));
-            verify(transaction, never()).modifyRows(any(ModifyRowsRequest.Builder.class));
+            verify(transaction, never()).modifyRows(any(ModifyRowsRequest.class));
             verify(transaction, never()).commit();
             assertThat(writer.isBusy()).isTrue();
 
@@ -282,7 +282,7 @@ class YtDynamicTableWriterTest {
         ApiServiceTransaction transaction = mock(ApiServiceTransaction.class);
         when(ytClient.startTransaction(any(StartTransaction.class)))
                 .thenReturn(CompletableFuture.completedFuture(transaction));
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(transaction.modifyRows(any(ModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(transaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
         MetricsSupplier recordedMetrics = new MetricsSupplier("test");

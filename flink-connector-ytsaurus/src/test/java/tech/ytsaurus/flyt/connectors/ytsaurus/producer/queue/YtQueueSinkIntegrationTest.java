@@ -132,8 +132,7 @@ class YtQueueSinkIntegrationTest {
                 assertThat(payload.get("name").textValue()).isEqualTo(name(id));
             }
         }
-        // Asynchronous modifications in one transaction may reach YT in a different order.
-        assertThat(ids).containsExactlyInAnyOrderElementsOf(
+        assertThat(ids).containsExactlyElementsOf(
                 LongStream.rangeClosed(1, ROW_COUNT).boxed().collect(Collectors.toList()));
     }
 

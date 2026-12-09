@@ -56,6 +56,7 @@ public final class YtBufferedTransactionWriter {
     private final List<Map<String, ?>> uncommittedRows;
     private final List<Map<String, ?>> unflushedRows;
     private ApiServiceTransaction currentTransaction;
+    private long nextModificationNumber;
     private ModifyRowsRequest.Builder modificationBuffer;
     private final Lock commitTransactionLock;
     private final Lock flushModificationLock;
@@ -240,8 +241,8 @@ public final class YtBufferedTransactionWriter {
         return rowsInBuffer.get();
     }
 
-    private ApiServiceTransaction createTransaction() {
-        return client.startTransaction(
+    private void startTransaction() {
+        currentTransaction = client.startTransaction(
                 StartTransaction
                         .builder()
                         .setType(TransactionType.Tablet)
@@ -249,6 +250,11 @@ public final class YtBufferedTransactionWriter {
                         .setAtomicity(atomicity)
                         .build()
         ).join();
+        nextModificationNumber = 0;
+    }
+
+    private CompletableFuture<Void> sendModification(ModifyRowsRequest.Builder modification) {
+        return currentTransaction.modifyRows(new SequencedModifyRowsRequest(modification, nextModificationNumber++));
     }
 
     /**
@@ -318,12 +324,12 @@ public final class YtBufferedTransactionWriter {
                 Thread.sleep(backoffRetryStrategy.getRetryDelay().toMillis());
                 backoffRetryStrategy = backoffRetryStrategy.getNextRetryStrategy();
 
-                currentTransaction = createTransaction();
+                startTransaction();
                 log.info("Start retry transaction {} for table {}", currentTransaction.getId(), path);
 
                 ModifyRowsRequest.Builder modifyRowRequestBuilder = createModifyRowRequestBuilder();
                 uncommittedRows.forEach(modifyRowRequestBuilder::addInsert);
-                currentTransaction.modifyRows(modifyRowRequestBuilder).join();
+                sendModification(modifyRowRequestBuilder).join();
             }
         }
     }
@@ -333,10 +339,10 @@ public final class YtBufferedTransactionWriter {
         try {
             if (rowsInBuffer.get() != 0) {
                 if (currentTransaction == null) {
-                    currentTransaction = createTransaction();
+                    startTransaction();
                     log.info("Start transaction {} for table {}", currentTransaction.getId(), path);
                 }
-                CompletableFuture<Void> future = currentTransaction.modifyRows(modificationBuffer);
+                CompletableFuture<Void> future = sendModification(modificationBuffer);
                 transactionDataBuffer.add(future);
                 lastModificationFlush.set(System.currentTimeMillis());
                 rowsInTransaction.updateAndGet(v -> v + modificationSize());

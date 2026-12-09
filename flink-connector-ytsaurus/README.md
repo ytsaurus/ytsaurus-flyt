@@ -998,7 +998,10 @@ Rows are sent in modifications within tablet transactions using the
 The shared writer uses `rows-in-modification-limit` for the size of each modification
 and `rows-in-transaction-limit` as the commit threshold. It checks these thresholds
 before buffering the next row. A transaction can exceed its threshold because
-modifications are sent as a whole. Checkpoints and the end of bounded input flush
+modifications are sent as a whole. Modifications of a transaction are sent without
+waiting for each other and carry sequence numbers, so YTsaurus applies them in input
+order unless `enable_modify_rows_request_reordering` is disabled on the RPC proxies.
+Checkpoints and the end of bounded input flush
 and commit all pending rows. Background modification flushing and
 transaction commits use `flush-modification-period` and `commit-transaction-period`,
 respectively. For low-volume streams, buffered rows must be flushed into the

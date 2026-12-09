@@ -40,22 +40,20 @@ public class StubFailingCountingApiServiceTransaction extends ApiServiceTransact
 
     @Override
     public CompletableFuture<Void> modifyRows(AbstractModifyRowsRequest<?, ?> request) {
-        throw new UnsupportedOperationException("modifyRows of this type is not supported");
-    }
-
-    @Override
-    public CompletableFuture<Void> modifyRows(AbstractModifyRowsRequest.Builder<?, ?> request) {
         return CompletableFuture.runAsync(() -> {
-            if (!(request instanceof ModifyRowsRequest.Builder)) {
+            if (!(request instanceof ModifyRowsRequest)) {
                 throw new IllegalStateException(
                         "Unsupported request type. " +
                                 "Expected '" + ModifyRowsRequest.class + "', " +
                                 "but got '" + request.getClass() + "'");
             }
-            long rowSizes =
-                    ((tech.ytsaurus.client.request.ModifyRowsRequest) request.build()).getRowModificationTypes().size();
-            rowCount.addAndGet(rowSizes);
+            rowCount.addAndGet(request.getRowModificationTypes().size());
         });
+    }
+
+    @Override
+    public CompletableFuture<Void> modifyRows(AbstractModifyRowsRequest.Builder<?, ?> request) {
+        throw new UnsupportedOperationException("modifyRows of this type is not supported");
     }
 
     @Override

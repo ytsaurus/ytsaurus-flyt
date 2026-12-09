@@ -73,7 +73,7 @@ class YtQueueSinkLifecycleTest {
                 .thenReturn(CompletableFuture.completedFuture(queueMetadata()));
         when(client.startTransaction(any(StartTransaction.class)))
                 .thenReturn(CompletableFuture.completedFuture(transaction));
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(transaction.modifyRows(any(ModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(transaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
 
@@ -134,13 +134,13 @@ class YtQueueSinkLifecycleTest {
         harness.processElement(row(1), 0L);
         harness.processElement(row(2), 0L);
         harness.processElement(row(3), 0L);
-        verify(transaction).modifyRows(any(ModifyRowsRequest.Builder.class));
+        verify(transaction).modifyRows(any(ModifyRowsRequest.class));
         verify(transaction, never()).commit();
 
         closeHarness();
 
         verify(client).close();
-        verify(transaction).modifyRows(any(ModifyRowsRequest.Builder.class));
+        verify(transaction).modifyRows(any(ModifyRowsRequest.class));
         verify(transaction, never()).commit();
     }
 
@@ -166,9 +166,9 @@ class YtQueueSinkLifecycleTest {
     }
 
     private void assertWrittenRow(long id) {
-        ArgumentCaptor<ModifyRowsRequest.Builder> captor = ArgumentCaptor.forClass(ModifyRowsRequest.Builder.class);
+        ArgumentCaptor<ModifyRowsRequest> captor = ArgumentCaptor.forClass(ModifyRowsRequest.class);
         verify(transaction).modifyRows(captor.capture());
-        ModifyRowsRequest request = captor.getValue().build();
+        ModifyRowsRequest request = captor.getValue();
         assertThat(request.getPath()).isEqualTo(QUEUE_PATH);
         request.convertValues(DefaultSerializationResolver.getInstance());
         assertThat(request.getRows()).hasSize(1);

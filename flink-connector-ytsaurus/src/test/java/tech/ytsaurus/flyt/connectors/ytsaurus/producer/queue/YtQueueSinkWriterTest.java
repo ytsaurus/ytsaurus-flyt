@@ -123,7 +123,7 @@ class YtQueueSinkWriterTest {
                 .thenReturn(CompletableFuture.completedFuture(queueMetadata(QUEUE_SCHEMA, true, false)));
         when(client.startTransaction(any(StartTransaction.class)))
                 .thenReturn(CompletableFuture.completedFuture(transaction));
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(transaction.modifyRows(any(ModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(transaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
     }
@@ -203,17 +203,17 @@ class YtQueueSinkWriterTest {
         for (int id = 3; id <= 6; id++) {
             sink.write(row(id, "buffered"), null);
         }
-        verify(transaction, times(2)).modifyRows(any(ModifyRowsRequest.Builder.class));
+        verify(transaction, times(2)).modifyRows(any(ModifyRowsRequest.class));
         verify(transaction, never()).commit();
         assertThat(gauges.get("sumCommittedRows").getValue()).isEqualTo(0L);
 
         sink.write(row(7, "next transaction"), null);
 
-        ArgumentCaptor<ModifyRowsRequest.Builder> requests = ArgumentCaptor.forClass(ModifyRowsRequest.Builder.class);
+        ArgumentCaptor<ModifyRowsRequest> requests = ArgumentCaptor.forClass(ModifyRowsRequest.class);
         verify(transaction, times(3)).modifyRows(requests.capture());
         List<Long> writtenIds = new ArrayList<>();
-        for (ModifyRowsRequest.Builder request : requests.getAllValues()) {
-            List<YTreeMapNode> rows = records(request.build());
+        for (ModifyRowsRequest request : requests.getAllValues()) {
+            List<YTreeMapNode> rows = records(request);
             assertThat(rows).hasSize(2);
             rows.forEach(value -> writtenIds.add(value.getLong("id")));
         }
@@ -248,7 +248,7 @@ class YtQueueSinkWriterTest {
                 .thenReturn(CompletableFuture.completedFuture(transaction),
                         CompletableFuture.completedFuture(retryTransaction));
         when(transaction.commit()).thenReturn(CompletableFuture.failedFuture(new IOException("unknown commit")));
-        when(retryTransaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(retryTransaction.modifyRows(any(ModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(retryTransaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
         YtQueueSinkWriter sink = newWriter(YtQueueWriteMode.ROW, ysonSerializer(), options(2, 10, 0, BY_ID),
@@ -261,11 +261,11 @@ class YtQueueSinkWriterTest {
         sink.flush(false);
 
         verify(client, times(2)).startTransaction(any(StartTransaction.class));
-        verify(transaction, times(2)).modifyRows(any(ModifyRowsRequest.Builder.class));
+        verify(transaction, times(2)).modifyRows(any(ModifyRowsRequest.class));
         verify(transaction).commit();
-        ArgumentCaptor<ModifyRowsRequest.Builder> replay = ArgumentCaptor.forClass(ModifyRowsRequest.Builder.class);
+        ArgumentCaptor<ModifyRowsRequest> replay = ArgumentCaptor.forClass(ModifyRowsRequest.class);
         verify(retryTransaction).modifyRows(replay.capture());
-        List<YTreeMapNode> replayedRows = records(replay.getValue().build());
+        List<YTreeMapNode> replayedRows = records(replay.getValue());
         assertThat(replayedRows).extracting(value -> value.getLong("id")).containsExactly(1L, 2L, 3L);
         assertThat(replayedRows).extracting(value -> value.getString("name"))
                 .containsExactly("first", "second", "third");
@@ -279,7 +279,7 @@ class YtQueueSinkWriterTest {
 
     @Test
     void interruptedCheckpointFailsWithoutCommittingPendingRows() throws Exception {
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class))).thenReturn(new CompletableFuture<>());
+        when(transaction.modifyRows(any(ModifyRowsRequest.class))).thenReturn(new CompletableFuture<>());
         YtQueueSinkWriter sink = openWriter(YtQueueWriteMode.ROW, ysonSerializer(), options(10, 0, null));
         sink.write(row(1, "pending"), null);
 
@@ -340,7 +340,7 @@ class YtQueueSinkWriterTest {
 
     @Test
     void writeFailurePreventsCheckpointAndDoesNotRetryUncertainWrites() throws Exception {
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(transaction.modifyRows(any(ModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("write failed")));
         YtQueueSinkWriter sink = openWriter(YtQueueWriteMode.ROW, ysonSerializer(), options(1, 0, null));
 
@@ -391,7 +391,7 @@ class YtQueueSinkWriterTest {
             when(transaction.commit())
                     .thenReturn(CompletableFuture.failedFuture(new IOException("periodic commit failed")));
         } else {
-            when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+            when(transaction.modifyRows(any(ModifyRowsRequest.class)))
                     .thenReturn(CompletableFuture.failedFuture(new IOException("periodic write failed")));
         }
         YtQueueSinkWriter sink = openWriter(YtQueueWriteMode.ROW, ysonSerializer(), options(10, 1, null));
@@ -592,9 +592,9 @@ class YtQueueSinkWriterTest {
     }
 
     private ModifyRowsRequest writtenRequest() {
-        ArgumentCaptor<ModifyRowsRequest.Builder> captor = ArgumentCaptor.forClass(ModifyRowsRequest.Builder.class);
+        ArgumentCaptor<ModifyRowsRequest> captor = ArgumentCaptor.forClass(ModifyRowsRequest.class);
         verify(transaction).modifyRows(captor.capture());
-        return captor.getValue().build();
+        return captor.getValue();
     }
 
     private void flushAndCommitFromTimers(YtQueueSinkWriter sink) throws ReflectiveOperationException {
