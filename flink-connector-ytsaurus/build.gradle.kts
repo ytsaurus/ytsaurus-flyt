@@ -90,16 +90,11 @@ publishing {
     publications {
         create<MavenPublication>("mavenJava") {
             artifactId = "flink-connector-ytsaurus"
-            from(components["java"])
-
-            versionMapping {
-                usage("java-api") {
-                    fromResolutionOf("runtimeClasspath")
-                }
-                usage("java-runtime") {
-                    fromResolutionResult()
-                }
-            }
+            // Without the Java component the POM lists no dependencies: the `all` JAR bundles them.
+            artifact(tasks.jar)
+            artifact(tasks.shadowJar)
+            artifact(tasks.named("sourcesJar"))
+            artifact(tasks.named("javadocJar"))
             pom {
                 name.set("Flink YTsaurus Connector")
                 description.set("Flink YTsaurus Connector")
