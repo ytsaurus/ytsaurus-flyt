@@ -38,6 +38,7 @@ import tech.ytsaurus.client.request.ModifyRowsRequest;
 import tech.ytsaurus.client.request.StartTransaction;
 import tech.ytsaurus.core.tables.ColumnValueType;
 import tech.ytsaurus.core.tables.TableSchema;
+import tech.ytsaurus.rpcproxy.TReqModifyRows;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -126,7 +127,7 @@ class YtBufferedTransactionWriterTest {
     void commitWaitsForEveryAsyncModificationInTheSameTransaction() throws Exception {
         CompletableFuture<Void> firstAck = new CompletableFuture<>();
         CompletableFuture<Void> secondAck = new CompletableFuture<>();
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class))).thenReturn(firstAck, secondAck);
+        when(transaction.modifyRows(any(ModifyRowsRequest.class))).thenReturn(firstAck, secondAck);
         YtBufferedTransactionWriter writer = newWriter(2, 10, noRetry(), () -> { }, () -> { });
         for (Map<String, ?> row : List.of(row(1), row(2), row(3), row(4))) {
             writer.write(() -> row);
@@ -134,7 +135,7 @@ class YtBufferedTransactionWriterTest {
         writer.flushModifications();
 
         verify(client).startTransaction(any(StartTransaction.class));
-        verify(transaction, times(2)).modifyRows(any(ModifyRowsRequest.Builder.class));
+        verify(transaction, times(2)).modifyRows(any(ModifyRowsRequest.class));
         assertThat(writer.getCommittedRowCount()).isZero();
         assertThat(writer.isBusy()).isTrue();
 
@@ -168,6 +169,40 @@ class YtBufferedTransactionWriterTest {
     }
 
     @Test
+    void modificationsAreNumberedFromZeroInEachTransaction() throws Exception {
+        ApiServiceTransaction next = newTransaction();
+        when(client.startTransaction(any(StartTransaction.class))).thenReturn(
+                CompletableFuture.completedFuture(transaction),
+                CompletableFuture.completedFuture(next));
+        YtBufferedTransactionWriter writer = newWriter(2, 10, noRetry(), () -> { }, () -> { });
+        for (Map<String, ?> row : List.of(row(1), row(2), row(3), row(4), row(5))) {
+            writer.write(() -> row);
+        }
+        writer.flush();
+        writer.write(() -> row(6));
+        writer.flush();
+
+        assertThat(requests(transaction)).extracting(request -> rowIds(List.of(request)))
+                .containsExactly(List.of(1L, 2L), List.of(3L, 4L), List.of(5L));
+        assertThat(sequenceNumbers(transaction)).containsExactly(0L, 1L, 2L);
+        assertThat(rowIds(requests(next))).containsExactly(6L);
+        assertThat(sequenceNumbers(next)).containsExactly(0L);
+    }
+
+    @Test
+    void modificationsAreSentUnnumberedWhenWriteOrderIsNotPreserved() throws Exception {
+        YtBufferedTransactionWriter writer = newWriter(2, 10, noRetry(), () -> { }, () -> { }, null, false);
+        for (Map<String, ?> row : List.of(row(1), row(2), row(3))) {
+            writer.write(() -> row);
+        }
+        writer.flush();
+
+        assertThat(rowIds(requests(transaction))).containsExactly(1L, 2L, 3L);
+        assertThat(requests(transaction)).hasSize(2)
+                .noneMatch(request -> ModifyRowsRequestBodies.body(request).hasSequenceNumber());
+    }
+
+    @Test
     void retryReplaysPreparedRowsInOneRequestAndCountsEveryFailedAttempt() throws Exception {
         ApiServiceTransaction firstRetry = newTransaction();
         ApiServiceTransaction secondRetry = newTransaction();
@@ -195,9 +230,11 @@ class YtBufferedTransactionWriterTest {
 
         assertThat(requests(transaction)).extracting(request -> rowIds(List.of(request)))
                 .containsExactly(List.of(1L, 2L), List.of(3L, 4L), List.of(5L));
+        assertThat(sequenceNumbers(transaction)).containsExactly(0L, 1L, 2L);
         for (ApiServiceTransaction retry : List.of(firstRetry, secondRetry)) {
             assertThat(requests(retry)).hasSize(1);
             assertThat(rowIds(requests(retry))).containsExactly(1L, 2L, 3L, 4L, 5L);
+            assertThat(sequenceNumbers(retry)).containsExactly(0L);
             verify(retry).commit();
         }
         assertThat(conversions).hasValue(5);
@@ -397,7 +434,7 @@ class YtBufferedTransactionWriterTest {
             writer.closeAsyncTasks();
             assertThat(writer.isBusy()).isTrue();
             assertThat(writer.getCommittedRowCount()).isEqualTo(1);
-            verify(transaction).modifyRows(any(ModifyRowsRequest.Builder.class));
+            verify(transaction).modifyRows(any(ModifyRowsRequest.class));
             verify(transaction).commit();
 
             InOrder shutdown = inOrder(committer, flusher);
@@ -418,7 +455,7 @@ class YtBufferedTransactionWriterTest {
         if (failCommit) {
             when(transaction.commit()).thenThrow(failure);
         } else {
-            when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class))).thenThrow(failure);
+            when(transaction.modifyRows(any(ModifyRowsRequest.class))).thenThrow(failure);
         }
         YtBufferedTransactionWriter writer = newWriter(2, 10, noRetry(), () -> { }, () -> { });
 
@@ -453,7 +490,7 @@ class YtBufferedTransactionWriterTest {
         ScheduledExecutorService flusher = mock(ScheduledExecutorService.class);
         IllegalStateException firstFailure = new IllegalStateException("first flush failed");
         IllegalStateException laterFailure = new IllegalStateException("later flush failed");
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class))).thenThrow(firstFailure, laterFailure);
+        when(transaction.modifyRows(any(ModifyRowsRequest.class))).thenThrow(firstFailure, laterFailure);
         YtBufferedTransactionWriter writer = newWriter(2, 10, noRetry(), () -> { }, () -> { });
 
         try (MockedStatic<Executors> executors = mockStatic(Executors.class)) {
@@ -471,7 +508,7 @@ class YtBufferedTransactionWriterTest {
 
             RuntimeException repeated = assertThrows(RuntimeException.class, writer::flush);
             assertThat(repeated.getCause()).isSameAs(firstFailure);
-            verify(transaction, times(2)).modifyRows(any(ModifyRowsRequest.Builder.class));
+            verify(transaction, times(2)).modifyRows(any(ModifyRowsRequest.class));
             writer.closeAsyncTasks();
         }
     }
@@ -510,6 +547,7 @@ class YtBufferedTransactionWriterTest {
                 .commitTransactionPeriod(commitPeriod)
                 .flushModificationPeriod(flushPeriod)
                 .atomicity(Atomicity.Full)
+                .preserveWriteOrder(true)
                 .retryStrategy(noRetry())
                 .onCommitSuccess(() -> { })
                 .onTransactionCommitted(() -> { })
@@ -525,6 +563,14 @@ class YtBufferedTransactionWriterTest {
     private YtBufferedTransactionWriter newWriter(int modificationLimit, int transactionLimit,
                                                  RetryStrategy retries, Runnable onCommitSuccess,
                                                  Runnable onTransactionCommitted, Runnable commitListener) {
+        return newWriter(modificationLimit, transactionLimit, retries, onCommitSuccess, onTransactionCommitted,
+                commitListener, true);
+    }
+
+    private YtBufferedTransactionWriter newWriter(int modificationLimit, int transactionLimit,
+                                                 RetryStrategy retries, Runnable onCommitSuccess,
+                                                 Runnable onTransactionCommitted, Runnable commitListener,
+                                                 boolean preserveWriteOrder) {
         return YtBufferedTransactionWriter.builder()
                 .client(client)
                 .path(PATH)
@@ -535,6 +581,7 @@ class YtBufferedTransactionWriterTest {
                 .commitTransactionPeriod(COMMIT_PERIOD)
                 .flushModificationPeriod(FLUSH_PERIOD)
                 .atomicity(Atomicity.Full)
+                .preserveWriteOrder(preserveWriteOrder)
                 .retryStrategy(retries)
                 .onCommitSuccess(onCommitSuccess)
                 .onTransactionCommitted(onTransactionCommitted)
@@ -544,7 +591,7 @@ class YtBufferedTransactionWriterTest {
 
     private static ApiServiceTransaction newTransaction() {
         ApiServiceTransaction value = mock(ApiServiceTransaction.class);
-        when(value.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(value.modifyRows(any(ModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(value.commit()).thenReturn(CompletableFuture.completedFuture(null));
         return value;
@@ -575,9 +622,17 @@ class YtBufferedTransactionWriterTest {
     }
 
     private static List<ModifyRowsRequest> requests(ApiServiceTransaction value) {
-        ArgumentCaptor<ModifyRowsRequest.Builder> captor = ArgumentCaptor.forClass(ModifyRowsRequest.Builder.class);
+        ArgumentCaptor<ModifyRowsRequest> captor = ArgumentCaptor.forClass(ModifyRowsRequest.class);
         verify(value, atLeastOnce()).modifyRows(captor.capture());
-        return captor.getAllValues().stream().map(ModifyRowsRequest.Builder::build).collect(Collectors.toList());
+        return captor.getAllValues();
+    }
+
+    private static List<Long> sequenceNumbers(ApiServiceTransaction value) {
+        return requests(value).stream().map(request -> {
+            TReqModifyRows.Builder body = ModifyRowsRequestBodies.body(request);
+            assertThat(body.hasSequenceNumber()).isTrue();
+            return body.getSequenceNumber();
+        }).collect(Collectors.toList());
     }
 
     private static List<Long> rowIds(List<ModifyRowsRequest> requests) {

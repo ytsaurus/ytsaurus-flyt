@@ -209,6 +209,13 @@ public class YtConnectorOptions {
             .noDefaultValue()
             .withDeprecatedKeys("transactionAtomicity");
 
+    public static final ConfigOption<Boolean> PRESERVE_WRITE_ORDER = ConfigOptions.key("preserve-write-order")
+            .booleanType()
+            .defaultValue(true)
+            .withDescription("Number the modifications of a transaction so that YTsaurus applies them "
+                    + "in the order they were sent. When disabled, the RPC proxy applies concurrent "
+                    + "modifications in arrival order.");
+
     public static final ConfigOption<String> YT_CUSTOM_ATTRIBUTES =
             ConfigOptions
                     .key("custom-attributes")

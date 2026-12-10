@@ -69,6 +69,15 @@ class YtQueueWriterOptionsTest {
         assertThat(options.getTransactionTimeout()).isEqualTo(Duration.ofSeconds(1));
     }
 
+    @Test
+    void preservesWriteOrderUnlessDisabled() throws Exception {
+        Duration period = Duration.ofSeconds(1);
+        assertThat(new YtQueueWriterOptions(1, 1, period, period, period, null).isPreserveWriteOrder()).isTrue();
+
+        YtQueueWriterOptions disabled = new YtQueueWriterOptions(1, 1, period, period, period, null, false);
+        assertThat(InstantiationUtil.clone(disabled, getClass().getClassLoader()).isPreserveWriteOrder()).isFalse();
+    }
+
     @ParameterizedTest
     @MethodSource("invalidPeriods")
     void rejectsInvalidFlushModificationPeriods(Duration period) {

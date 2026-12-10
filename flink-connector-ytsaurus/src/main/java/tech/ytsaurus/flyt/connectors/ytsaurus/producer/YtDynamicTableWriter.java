@@ -190,6 +190,7 @@ public class YtDynamicTableWriter implements Serializable {
                     .flushModificationPeriod(ytWriterOptions.getFlushModificationPeriod())
                     .transactionTimeout(ytWriterOptions.getTransactionTimeout())
                     .atomicity(ytWriterOptions.getAtomicity())
+                    .preserveWriteOrder(ytWriterOptions.isPreserveWriteOrder())
                     .retryStrategy(retryStrategy)
                     .onCommitSuccess(this::onCommitSuccess)
                     .onTransactionCommitted(() -> {

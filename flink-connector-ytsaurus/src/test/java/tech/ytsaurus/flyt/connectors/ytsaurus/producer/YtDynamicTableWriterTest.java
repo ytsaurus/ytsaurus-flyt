@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
@@ -210,15 +211,16 @@ class YtDynamicTableWriterTest {
         verify(ytDynamicTableWriter, atLeast(4)).getTableState();
     }
 
-    @Test
-    void delegatesBuffersAndPreservesCheckpointFinishFlushAndCommitMetrics() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void delegatesBuffersAndPreservesCheckpointFinishFlushAndCommitMetrics(boolean preserveWriteOrder) {
         when(path.getFullPath()).thenReturn("//tmp/table");
         when(path.getClusterName()).thenReturn("test");
         when(runtimeContext.getMetricGroup()).thenReturn(UnregisteredMetricsGroup.createOperatorMetricGroup());
         ApiServiceTransaction transaction = mock(ApiServiceTransaction.class);
         when(ytClient.startTransaction(any(StartTransaction.class)))
                 .thenReturn(CompletableFuture.completedFuture(transaction));
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(transaction.modifyRows(any(ModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(transaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
         DataMetricsWriterDelegate dataMetrics = mock(DataMetricsWriterDelegate.class);
@@ -229,6 +231,7 @@ class YtDynamicTableWriterTest {
                 .commitTransactionPeriod(Duration.ofHours(1))
                 .flushModificationPeriod(Duration.ofHours(1))
                 .transactionTimeout(Duration.ofSeconds(3))
+                .preserveWriteOrder(preserveWriteOrder)
                 .build();
         YtDynamicTableWriter writer = Mockito.spy(new YtDynamicTableWriter(
                 (reuse, value) -> Map.of("id", ((RowData) value).getLong(0)),
@@ -250,7 +253,7 @@ class YtDynamicTableWriterTest {
         try {
             writer.write(GenericRowData.of(1L));
             writer.write(GenericRowData.of(2L));
-            verify(transaction, never()).modifyRows(any(ModifyRowsRequest.Builder.class));
+            verify(transaction, never()).modifyRows(any(ModifyRowsRequest.class));
             verify(transaction, never()).commit();
             assertThat(writer.isBusy()).isTrue();
 
@@ -268,6 +271,10 @@ class YtDynamicTableWriterTest {
         verify(dataMetrics, times(3)).onRecord(any(RowData.class));
         verify(dataMetrics, times(2)).onCommit();
         verify(transaction, times(2)).commit();
+        ArgumentCaptor<ModifyRowsRequest> requests = ArgumentCaptor.forClass(ModifyRowsRequest.class);
+        verify(transaction, times(2)).modifyRows(requests.capture());
+        assertThat(requests.getAllValues())
+                .allMatch(request -> ModifyRowsRequestBodies.body(request).hasSequenceNumber() == preserveWriteOrder);
         verify(ytClient).close();
         assertThat(recordedMetrics.getMetric("sumCommittedRows").get()).isEqualTo(3);
         assertThat(recordedMetrics.getMetric("sumFailedRows").get()).isZero();
@@ -282,7 +289,7 @@ class YtDynamicTableWriterTest {
         ApiServiceTransaction transaction = mock(ApiServiceTransaction.class);
         when(ytClient.startTransaction(any(StartTransaction.class)))
                 .thenReturn(CompletableFuture.completedFuture(transaction));
-        when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        when(transaction.modifyRows(any(ModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(transaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
         MetricsSupplier recordedMetrics = new MetricsSupplier("test");

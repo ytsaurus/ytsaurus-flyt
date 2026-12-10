@@ -155,10 +155,9 @@ public class YtDynamicTableWriterPoolTest {
                 .thenReturn(CompletableFuture.completedFuture(transaction));
 
         AtomicReference<List<ModifyRowsRequest>> rows = new AtomicReference<>(new ArrayList<>());
-        Mockito.when(transaction.modifyRows(any(ModifyRowsRequest.Builder.class)))
+        Mockito.when(transaction.modifyRows(any(ModifyRowsRequest.class)))
                 .thenAnswer((Answer<CompletableFuture<Void>>) invocation -> {
-                    ModifyRowsRequest.Builder requestBuilder = invocation.getArgument(0);
-                    ModifyRowsRequest request = requestBuilder.build();
+                    ModifyRowsRequest request = invocation.getArgument(0);
                     rows.get().add(request);
 
                     request.getRows().forEach(row ->
