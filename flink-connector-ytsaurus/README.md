@@ -42,7 +42,7 @@ The Apache Flink YTsaurus Connector enables seamless integration between Apache 
 
 ## Supported Flink Versions
 
-This release line targets Apache Flink `2.3.X` and Java 17. For Apache Flink
+This release line targets Apache Flink `2.3.X` and requires Java 11 or later. For Apache Flink
 `1.20.X` clusters, use the [`1.x`](https://github.com/ytsaurus/ytsaurus-flyt/tree/flink-1.20) connector line.
 
 ## Installation
@@ -70,7 +70,7 @@ implementation("tech.ytsaurus.flyt.connectors.ytsaurus:flink-connector-ytsaurus:
 
 - Git
 - Gradle 8.x (we recommend 8.14.3)
-- Java 17
+- JDK 11 or later
 
 ### Build Steps
 

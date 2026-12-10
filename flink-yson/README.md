@@ -4,7 +4,7 @@ This project provides Apache Flink format support for [YSON (Yet anOther Seriali
 
 ## Supported Flink Versions
 
-Version `2.0.0` targets Apache Flink `2.3.0` and Java 17. Existing deployments
+Version `2.0.0` targets Apache Flink `2.3.0` and requires Java 11 or later. Existing deployments
 can continue using the published `1.1.0:all` artifact with Flink `2.3.0`.
 
 ## Installation
@@ -43,7 +43,7 @@ transitive dependencies to use these bundled libraries.
 
 - Git
 - Gradle 8.x (we recommend 8.14.3)
-- Java 17
+- JDK 11 or later
 
 ### Build Steps
 
