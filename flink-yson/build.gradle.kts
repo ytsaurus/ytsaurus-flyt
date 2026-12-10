@@ -34,16 +34,10 @@ publishing {
     publications {
         create<MavenPublication>("mavenJava") {
             artifactId = "flink-yson"
-            from(components["java"])
-
-            versionMapping {
-                usage("java-api") {
-                    fromResolutionOf("runtimeClasspath")
-                }
-                usage("java-runtime") {
-                    fromResolutionResult()
-                }
-            }
+            artifact(tasks.jar)
+            artifact(tasks.shadowJar)
+            artifact(tasks.named("sourcesJar"))
+            artifact(tasks.named("javadocJar"))
             pom {
                 name.set("Flink YSON")
                 description.set("Flink YSON")

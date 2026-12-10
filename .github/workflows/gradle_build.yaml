@@ -2,12 +2,12 @@ name: Build Gradle project
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "flink-1.20" ]
     paths-ignore:
       - 'python/**'
       - '.github/workflows/flyt-python-build.yml'
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "flink-1.20" ]
     paths-ignore:
       - 'python/**'
       - '.github/workflows/flyt-python-build.yml'

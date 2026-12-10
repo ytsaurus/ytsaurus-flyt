@@ -1,5 +1,5 @@
 group = "tech.ytsaurus.flyt.connectors.ytsaurus"
-version = "1.14.0"
+version = "1.14.1-SNAPSHOT"
 
 plugins {
     id("com.peterabeles.gversion") version "1.10.3"
@@ -90,16 +90,10 @@ publishing {
     publications {
         create<MavenPublication>("mavenJava") {
             artifactId = "flink-connector-ytsaurus"
-            from(components["java"])
-
-            versionMapping {
-                usage("java-api") {
-                    fromResolutionOf("runtimeClasspath")
-                }
-                usage("java-runtime") {
-                    fromResolutionResult()
-                }
-            }
+            artifact(tasks.jar)
+            artifact(tasks.shadowJar)
+            artifact(tasks.named("sourcesJar"))
+            artifact(tasks.named("javadocJar"))
             pom {
                 name.set("Flink YTsaurus Connector")
                 description.set("Flink YTsaurus Connector")
