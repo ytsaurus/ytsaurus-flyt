@@ -1,0 +1,5 @@
+[
+    {"name"="id";"type"="uint64";"sort_order"="ascending";};
+    {"name"="created_at";"type"="string"};
+    {"name"="str_value";"type"="string"}
+]

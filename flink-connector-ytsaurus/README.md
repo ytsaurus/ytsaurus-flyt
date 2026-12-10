@@ -82,17 +82,18 @@ cd ytsaurus-flyt
 ls flink-connector-ytsaurus/build/libs
 ```
 
-### Queue Sink Integration Tests
+### End-to-End Tests
 
-Run against a local YTsaurus cluster with authentication disabled and reachable HTTP/RPC proxies:
+The `flink-connector-ytsaurus-e2e` module runs Flink jobs against a local YTsaurus cluster
+(`ghcr.io/ytsaurus/local`) and a Flink cluster in Docker containers. The tests need Docker
+and are skipped unless enabled:
 
 ```bash
-YT_QUEUE_TEST_PROXY=localhost:18000 ./gradlew :flink-connector-ytsaurus:test \
-  --tests '*YtQueueSinkIntegrationTest' --rerun-tasks
+./gradlew :flink-connector-ytsaurus-e2e:test -Pe2e.enabled=true
 ```
 
-The tests run bounded Flink jobs for ROW/YSON and COLUMN/JSON and check checkpoint/close behavior against YTsaurus.
-They create and remove their own queues under `//tmp`. Without `YT_QUEUE_TEST_PROXY`, these tests are skipped.
+With `-Pe2e.interactive=true`, the tests also start the YTsaurus web interface and open
+the jobs and tables they check in a browser. `-Pe2e.logLevel=DEBUG` changes the log level.
 
 ## Quick Start Guide
 
