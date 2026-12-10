@@ -17,25 +17,16 @@ Maven
     <artifactId>flink-yson</artifactId>
     <version>2.0.0</version>
     <classifier>all</classifier>
-    <exclusions>
-        <exclusion>
-            <groupId>*</groupId>
-            <artifactId>*</artifactId>
-        </exclusion>
-    </exclusions>
 </dependency>
 ```
 
 Gradle
 
 ```kotlin
-implementation("tech.ytsaurus.flyt.formats.yson:flink-yson:2.0.0:all") {
-    isTransitive = false
-}
+implementation("tech.ytsaurus.flyt.formats.yson:flink-yson:2.0.0:all")
 ```
 
-The `all` classifier includes the YSON adapter and tree library. Disable
-transitive dependencies to use these bundled libraries.
+The `all` classifier includes the YSON adapter and tree library.
 
 ## Building from Source
 
