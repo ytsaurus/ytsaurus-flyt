@@ -4,7 +4,8 @@ This project provides Apache Flink format support for [YSON (Yet anOther Seriali
 
 ## Supported Flink Versions
 
-The format officially supports Apache Flink version `1.20.X`, but compatibility with other versions is not excluded.
+Version `2.0.0` targets Apache Flink `2.3.0` and requires Java 11 or later. Existing deployments
+can continue using the published `1.1.0:all` artifact with Flink `2.3.0`.
 
 ## Installation
 
@@ -14,7 +15,7 @@ Maven
 <dependency>
     <groupId>tech.ytsaurus.flyt.formats.yson</groupId>
     <artifactId>flink-yson</artifactId>
-    <version>1.1.0</version>
+    <version>2.0.0</version>
     <classifier>all</classifier>
 </dependency>
 ```
@@ -22,8 +23,10 @@ Maven
 Gradle
 
 ```kotlin
-implementation("tech.ytsaurus.flyt.formats.yson:flink-yson:1.1.0:all")
+implementation("tech.ytsaurus.flyt.formats.yson:flink-yson:2.0.0:all")
 ```
+
+The `all` classifier includes the YSON adapter and tree library.
 
 ## Building from Source
 
@@ -31,7 +34,7 @@ implementation("tech.ytsaurus.flyt.formats.yson:flink-yson:1.1.0:all")
 
 - Git
 - Gradle 8.x (we recommend 8.14.3)
-- Java 11
+- JDK 11 or later
 
 ### Build Steps
 

@@ -42,7 +42,8 @@ The Apache Flink YTsaurus Connector enables seamless integration between Apache 
 
 ## Supported Flink Versions
 
-The connector officially supports Apache Flink version `1.20.X`, but compatibility with other, earlier versions is not excluded.
+This release line targets Apache Flink `2.3.X` and requires Java 11 or later. For Apache Flink
+`1.20.X` clusters, use the [`1.x`](https://github.com/ytsaurus/ytsaurus-flyt/tree/flink-1.20) connector line.
 
 ## Installation
 
@@ -52,7 +53,7 @@ Maven
 <dependency>
     <groupId>tech.ytsaurus.flyt.connectors.ytsaurus</groupId>
     <artifactId>flink-connector-ytsaurus</artifactId>
-    <version>1.13.1</version>
+    <version>2.0.0</version>
     <classifier>all</classifier>
 </dependency>
 ```
@@ -60,7 +61,7 @@ Maven
 Gradle
 
 ```kotlin
-implementation("tech.ytsaurus.flyt.connectors.ytsaurus:flink-connector-ytsaurus:1.13.1:all")
+implementation("tech.ytsaurus.flyt.connectors.ytsaurus:flink-connector-ytsaurus:2.0.0:all")
 ```
 
 ## Building from Source
@@ -69,7 +70,7 @@ implementation("tech.ytsaurus.flyt.connectors.ytsaurus:flink-connector-ytsaurus:
 
 - Git
 - Gradle 8.x (we recommend 8.14.3)
-- Java 11
+- JDK 11 or later
 
 ### Build Steps
 
@@ -107,7 +108,7 @@ For local development and testing, we recommend using the official documentation
 
 ### Step 2 - Installing Apache Flink cluster
 
-Install Apache Flink cluster using the [official documentation](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/try-flink/local_installation/#downloading-flink) and check [Supported Flink Version](#supported-flink-versions).
+Follow the [Flink 2.3 local installation guide](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/getting-started/local_installation/) to install the cluster. See [Supported Flink Versions](#supported-flink-versions) for compatibility.
 
 ### Step 3 - Install Flink Connector YTsaurus to Apache Flink cluster
 
@@ -926,7 +927,7 @@ truncated values. This validation also applies to YSON payloads in `COLUMN` mode
 
 For `DECIMAL`, use `COLUMN` mode with a format such as JSON. For `TIME`, use `TIME(0)`
 if whole seconds are sufficient, or represent the value as `STRING` with the required
-precision. Flink JSON 1.20.1 also drops fractional seconds from `TIME` values.
+precision.
 
 `COLUMN` writes the configured format's serialized bytes into `sink.value-column`,
 which defaults to `value`. This column must have the YTsaurus `string` type. The Flink
@@ -954,8 +955,9 @@ Payloads are uncompressed. To read them back, configure the source with
 `scan.read-mode = 'COLUMN'`, `scan.value-column = 'payload'`, and the same format.
 Read and write mode options are independent.
 
-For YSON payloads, the reader needs `flink-yson` 1.1.1 or newer to accept the
-encoder's trailing semicolon.
+For YSON payloads, the reader must accept the encoder's trailing semicolon.
+On the `1.x` line this requires `flink-yson` 1.1.1 or newer. The `2.0.0` build
+uses the same decoder as `1.1.0`.
 
 ### Partitioning
 

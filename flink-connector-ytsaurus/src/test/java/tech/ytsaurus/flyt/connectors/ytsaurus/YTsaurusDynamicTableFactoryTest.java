@@ -42,8 +42,9 @@ class YTsaurusDynamicTableFactoryTest {
                         .build(),
                 ResolvedSchema.of(Column.physical("id", DataTypes.BIGINT())));
 
-        DynamicTableSink sink = FactoryUtil.createTableSink(null, ObjectIdentifier.of("catalog", "database", "table"),
-                table, new Configuration(), getClass().getClassLoader(), false);
+        DynamicTableSink sink = FactoryUtil.createDynamicTableSink(
+                null, ObjectIdentifier.of("catalog", "database", "table"), table, Map.of(),
+                new Configuration(), getClass().getClassLoader(), false);
 
         assertThat(sink).extracting("ytWriterOptions.preserveWriteOrder")
                 .isEqualTo(!"false".equals(preserveWriteOrder));

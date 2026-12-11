@@ -292,10 +292,11 @@ class YTsaurusQueueSinkFactoryTest {
         ResolvedCatalogTable table = new ResolvedCatalogTable(
                 CatalogTable.newBuilder().schema(schema).options(options).distribution(distribution).build(),
                 ResolvedSchema.of(Column.physical("message", fieldType)));
-        return FactoryUtil.createTableSink(
+        return FactoryUtil.createDynamicTableSink(
                 null,
                 ObjectIdentifier.of("catalog", "database", "queue"),
                 table,
+                Map.of(),
                 new Configuration(),
                 YTsaurusQueueSinkFactoryTest.class.getClassLoader(),
                 false);

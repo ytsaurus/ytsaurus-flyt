@@ -1,9 +1,9 @@
 group = "tech.ytsaurus.flyt.locks.noop"
-version = "1.0.0"
+version = "2.0.0"
 
 dependencies {
     implementation(project(":locks-api"))
-    compileOnly("org.apache.flink:flink-core:1.20.1")
+    compileOnly("org.apache.flink:flink-core:2.3.0")
     compileOnly("org.projectlombok:lombok:1.18.20")
     annotationProcessor("org.projectlombok:lombok:1.18.20")
 

@@ -3,7 +3,7 @@ name: Release Flink Connector YTsaurus
 on:
   push:
     tags:
-      - 'flink-connector-ytsaurus/1\.[0-9]+\.[0-9]+'
+      - 'flink-connector-ytsaurus/2\.[0-9]+\.[0-9]+'
 
 jobs:
   release:
