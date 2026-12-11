@@ -17,7 +17,7 @@ TM_ARGS=("-Djobmanager.rpc.address=$JM_HOST" "-Djobmanager.rpc.port=$JM_RPC_PORT
 "$FLINK_HOME/bin/taskmanager.sh" start-foreground "${{TM_ARGS[@]}}" 1>&2 &
 TM_PID=$!
 # A standalone TaskManager never exits on its own: once the JobManager job has completed (the driver
-# exited 0), stop it and exit 0, so the operation completes even if complete_operation did not go through.
+# exited 0), stop it and exit 0, so the operation completes.
 _FLYT_JM_DONE="$ROOT_DIR/.flyt_jobmanager_completed"
 ( "${{FLYT_HELPER[@]}}" wait-job-completed --operation-id "$YT_OPERATION_ID" --job-id "$JM_JOB_ID" \
     && touch "$_FLYT_JM_DONE" && kill -TERM "$TM_PID" ) 1>&2 &
