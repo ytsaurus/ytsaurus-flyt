@@ -341,3 +341,9 @@ def test_main_reports_a_failure_outside_the_statements(tmp_path, capsys, monkeyp
     with pytest.raises(RuntimeError):
         r.main([str(script)])
     assert events() == [{"event": "script_failed", "error": "no flink"}]
+
+    # without a file the script is the variable
+    monkeypatch.setenv(r.SCRIPT_ENV, "EXECUTE STATEMENT SET BEGIN INSERT INTO a SELECT 1;")
+    with pytest.raises(ValueError, match="not closed"):
+        r.main([])
+    assert events() == [{"event": "script_failed", "error": "STATEMENT SET is not closed with END"}]
