@@ -347,7 +347,7 @@ Credentials are read from environment variables:
 ```
 
 Set the following environment variables:
-- `YT_USERNAME` - YTsaurus username
+- `YT_USERNAME` - YTsaurus username; `YT_USER` is read when it is not set
 - `YT_TOKEN` - YTsaurus token
 
 ### Custom Authentication
