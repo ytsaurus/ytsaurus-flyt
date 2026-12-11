@@ -65,8 +65,9 @@ arguments. It runs in the directory `python` of the sandbox, so a file of the op
   directory, and `command` names a script inside it.
 - Flink SQL: the script is one more file of every task, named `script.sql`, and the job is flyt's SQL runner:
   `"command": "-m ytsaurus_flyt.sql_runner ../script.sql"`, with the runner's arguments after it and `service_name`
-  `flyt_sql_job`; no wheel is needed. The runner reports its progress on stderr as `FLYT_SQL {json}` lines, see
-  [sql.md](sql.md#progress).
+  `flyt_sql_job`; no wheel is needed. Without the file the runner takes the script from the variable
+  `FLYT_SQL_SCRIPT`: `"command": "-m ytsaurus_flyt.sql_runner"`. The runner reports its progress on stderr as
+  `FLYT_SQL {json}` lines, see [sql.md](sql.md#progress).
 
 ## How flyt builds the operation
 

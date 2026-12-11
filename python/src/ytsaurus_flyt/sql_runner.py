@@ -11,6 +11,7 @@ import argparse
 import itertools
 import json
 import logging
+import os
 import re
 import sys
 from enum import Enum
@@ -21,6 +22,8 @@ logger = logging.getLogger("flyt.sql_runner")
 DEFAULT_ROW_LIMIT = 1000
 RUNTIME_MODE_KEY = "execution.runtime-mode"
 EXECUTION_TARGET_KEY = "execution.target"
+# The script itself, for a launcher that has no file to give the job.
+SCRIPT_ENV = "FLYT_SQL_SCRIPT"
 
 
 class StatementKind(str, Enum):
@@ -326,7 +329,7 @@ class SqlScriptRunner:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="flyt-sql-runner", description="Execute a Flink SQL script with PyFlink.")
-    parser.add_argument("script", help="Path to the .sql file.")
+    parser.add_argument("script", nargs="?", help=f"Path to the .sql file; without it the script is ${SCRIPT_ENV}.")
     parser.add_argument("--row-limit", type=int, default=DEFAULT_ROW_LIMIT, help="Max SELECT rows printed.")
     return parser
 
@@ -345,12 +348,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return 0
 
 
-def run_script(path: str, row_limit: int) -> None:
-    # utf-8-sig: editors on Windows put a BOM first
-    with open(path, encoding="utf-8-sig") as f:
-        statements = split_statements(f.read())
+def run_script(path: Optional[str], row_limit: int) -> None:
+    if path is None:
+        text = os.environ[SCRIPT_ENV]
+    else:
+        # utf-8-sig: editors on Windows put a BOM first
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
+    statements = split_statements(text)
     if not statements:
-        raise ValueError(f"No statements found in {path}")
+        raise ValueError(f"No statements found in {path or SCRIPT_ENV}")
 
     settings, remaining = leading_settings(statements)
     context = context_configuration()
