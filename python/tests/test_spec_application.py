@@ -128,7 +128,6 @@ def test_application_run_scripts_launch_standalone_job_and_taskmanager():
     assert '"-Dflyt.yt.job-id=$YT_JOB_ID"' in jm_cmd
     assert '"-Dtaskmanager.host=$CLUSTER_IP"' in tm_cmd
     assert '"-Dtaskmanager.resource-id=$YT_JOB_ID"' in tm_cmd
-    assert "complete-operation" in jm_cmd
     assert "application/taskmanager.sh" not in jm_cmd
     assert 'taskmanager.sh" start-foreground' in tm_cmd
     assert 'wait-jobmanager --operation-id "$YT_OPERATION_ID"' in tm_cmd
@@ -153,9 +152,10 @@ def test_application_taskmanager_script_uses_configured_discovery_timeout():
     assert "--timeout 45" in tm_cmd
 
 
-def test_application_jobmanager_script_completes_the_operation_after_exit_zero():
+def test_application_jobmanager_script_leaves_the_operation_to_complete_by_itself():
     jm_cmd = _script(_build(_app_config())["tasks"][JOBMANAGER_TASK])
-    assert 'complete-operation --operation-id "$YT_OPERATION_ID"' in jm_cmd
+    # complete_operation would abort the JobManager job and lose its stderr
+    assert "complete-operation" not in jm_cmd
 
 
 def test_application_unpacked_layers_are_named_in_the_environment_and_drop_layer_paths():
@@ -363,11 +363,9 @@ def test_both_modes_get_the_same_user_flink_options():
             assert f"{key}: {value}" in config
 
 
-def test_application_jobmanager_runs_the_script_and_never_fails_after_the_driver():
+def test_application_jobmanager_runs_the_script():
     jm_cmd = _script(_build(_app_config())["tasks"][JOBMANAGER_TASK])
     assert 'JOB_ENTRY=(-py "$1")' in jm_cmd and '"${JOB_ENTRY[@]}" "$@" 1>&2' in jm_cmd
-    # a refused complete_operation must not fail the JobManager job and re-run the pipeline
-    assert '|| echo "complete_operation failed' in jm_cmd
 
 
 def test_application_taskmanager_exits_zero_once_the_jobmanager_job_completed():
