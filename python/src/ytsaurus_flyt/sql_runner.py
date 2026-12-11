@@ -317,9 +317,9 @@ class SqlScriptRunner:
         columns = result.get_table_schema().get_field_names()
         rows, truncated = collect_rows(result, self.row_limit)
         _emit("query_result", row_count=len(rows), truncated=truncated, columns=columns)
-        print("\t".join(columns), file=sys.stderr)
+        # an event per row: other lines of the job's log may come between them
         for row in rows:
-            print("\t".join("" if v is None else str(v) for v in row), file=sys.stderr)
+            _emit("row", values=[None if v is None else str(v) for v in row])
 
     def wait_for_jobs(self) -> None:
         """Both cluster modes end the Flink cluster with the script, so it stays until its jobs finish."""

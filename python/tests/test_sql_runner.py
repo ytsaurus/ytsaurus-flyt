@@ -203,7 +203,7 @@ def test_runner_submits_jobs_where_they_stand_and_collects_queries(capsys) -> No
     # the query is cut at --row-limit and echoed to the job log
     err = capsys.readouterr().err
     assert '"event": "query_result", "row_count": 2, "truncated": true, "columns": ["n"]' in err
-    assert "n\n1\n2\n" in err
+    assert err.count('"event": "row"') == 2 and '"event": "row", "values": ["1"]' in err
     assert err.count('"event": "job_submitted"') == 3 and '"job_id": "a"' in err
 
     # batch: a job ends before the next statement runs, which may read what it wrote

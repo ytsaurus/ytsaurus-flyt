@@ -68,7 +68,8 @@ The runner reports its progress on the job's stderr, one `FLYT_SQL {json}` line 
 |---|---|---|
 | `script_started` | The script is split and its leading `SET`s are read | `statements` (count), `mode` (`batch` or `streaming`), `settings` (keys of the leading `SET`s) |
 | `job_submitted` | A statement has submitted a job | `job_id` |
-| `query_result` | A query's rows are fetched; the rows follow as tab-separated lines | `row_count`, `truncated`, `columns` |
+| `query_result` | A query's rows are fetched; `row_count` events `row` follow | `row_count`, `truncated`, `columns` |
+| `row` | A row of the last `query_result` | `values`: strings in the order of `columns`, `null` for NULL |
 | `statement_failed` | A statement failed | `index` (from 0, in the whole script), `kind` (`set`, `query`, `show`, `other`), `error` |
 | `script_finished` | Every statement ran and every job ended | `queries`, `jobs` (counts) |
 | `script_failed` | The script failed anywhere, a `statement_failed` may precede it | `error` |
