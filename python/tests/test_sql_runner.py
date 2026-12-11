@@ -203,7 +203,7 @@ def test_runner_submits_jobs_where_they_stand_and_collects_queries(capsys) -> No
     # the query is cut at --row-limit and echoed to the job log
     err = capsys.readouterr().err
     assert '"event": "query_result", "row_count": 2, "truncated": true, "columns": ["n"]' in err
-    assert "n\n1\n2\n" in err
+    assert err.count('"event": "row"') == 2 and '"event": "row", "values": ["1"]' in err
     assert err.count('"event": "job_submitted"') == 3 and '"job_id": "a"' in err
 
     # batch: a job ends before the next statement runs, which may read what it wrote
@@ -341,3 +341,9 @@ def test_main_reports_a_failure_outside_the_statements(tmp_path, capsys, monkeyp
     with pytest.raises(RuntimeError):
         r.main([str(script)])
     assert events() == [{"event": "script_failed", "error": "no flink"}]
+
+    # without a file the script is the variable
+    monkeypatch.setenv(r.SCRIPT_ENV, "EXECUTE STATEMENT SET BEGIN INSERT INTO a SELECT 1;")
+    with pytest.raises(ValueError, match="not closed"):
+        r.main([])
+    assert events() == [{"event": "script_failed", "error": "STATEMENT SET is not closed with END"}]
