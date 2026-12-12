@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional
 
 from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.flink_conf import FLINK_REST_PORT
+from ytsaurus_flyt.run_scripts.user_script import SCRIPT_FAILED_EXIT_CODE
 
 # Application-mode roles; they are the Vanilla task names as well.
 JOBMANAGER_TASK = "jobmanager"
@@ -83,6 +84,7 @@ def build_run_script(
             {
                 "sidecar_command": shlex.quote(config.sidecar_command) if config.sidecar_command else "''",
                 "discovery_timeout": config.discovery_timeout,
+                "script_failed_exit_code": SCRIPT_FAILED_EXIT_CODE,
             }
         )
 

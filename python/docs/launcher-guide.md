@@ -77,6 +77,12 @@ arguments. It runs in the directory `python` of the sandbox, so a file of the op
 - Every task has `copy_files: true` (the job changes its files in the sandbox), `memory_reserve_factor: 1.0` and
   `max_speculative_job_count_per_task: 0`; with `layer_paths` also `tmpfs_path: "."`.
 - `max_failed_job_count`, `network_project` and `extra_environment` come from the environment, see the table above.
+- `job_fails_tolerance` is `{max_fails_per_known_exit_code: {"64": 1}, max_fails_unknown_exit_code: 10000}`. A job
+  exits with 64 when its script failed itself, that is raised or exited non-zero: a wrong query or parameters, a
+  Flink job that reached `FAILED`. Another run would fail the same way, so the operation fails at once. A job
+  that lost its process (the memory limit, a killed JVM) exits with another code and YT restarts it within
+  `max_failed_job_count`. YT applies the option only with `enable_job_fails_tolerance` set in
+  `//sys/controller_agents/config`; without it a failed script is re-run until `max_failed_job_count` as well.
 - Resources come from the Flink options of the run, that is `flink_options` with the options of `FLYT_FLINK_CONF`
   over them:
 
