@@ -365,7 +365,8 @@ def test_both_modes_get_the_same_user_flink_options():
 
 def test_application_jobmanager_runs_the_script_and_never_fails_after_the_driver():
     jm_cmd = _script(_build(_app_config())["tasks"][JOBMANAGER_TASK])
-    assert 'JOB_ENTRY=(-py "$1")' in jm_cmd and '"${JOB_ENTRY[@]}" "$@" 1>&2' in jm_cmd
+    assert "set -- pipeline.py --x 1\n" in jm_cmd
+    assert '-pym ytsaurus_flyt.run_scripts.user_script "$@" 1>&2' in jm_cmd
     # a refused complete_operation must not fail the JobManager job and re-run the pipeline
     assert '|| echo "complete_operation failed' in jm_cmd
 
@@ -384,15 +385,24 @@ def test_jobmanager_announces_the_web_ui_like_the_minicluster_job():
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
-@pytest.mark.parametrize(
-    "job_args, expected",
-    [("pipeline.py --x 1", "-py pipeline.py --x 1"), ("-m pkg.job ../s.sql --x 1", "-pym pkg.job ../s.sql --x 1")],
-)
-def test_jobmanager_passes_a_script_or_a_module_to_the_python_driver(job_args, expected):
-    script = (_RUN_SCRIPTS / "application" / "jobmanager.sh").read_text().format(job_args=job_args)
-    entry = script[script.index("set --") : script.index("\n# TaskManagers discover")]
-    result = subprocess.run(["bash", "-c", entry + '\necho "${JOB_ENTRY[@]}" "$@"'], capture_output=True, text=True)
-    assert result.stdout.strip() == expected, result.stderr
+@pytest.mark.parametrize("script_failed, driver_exit, expected", [(True, 1, 64), (False, 1, 1), (False, 0, 0)])
+def test_jobmanager_exits_with_the_script_failure_code(script_failed, driver_exit, expected, tmp_path):
+    jm_cmd = _script(_build(_app_config())["tasks"][JOBMANAGER_TASK])
+    tail = jm_cmd[jm_cmd.index('if [ -f "$FLYT_SCRIPT_FAILED_FILE" ]; then') :]
+    marker = tmp_path / "failed"
+    if script_failed:
+        marker.touch()
+    env = {"FLYT_SCRIPT_FAILED_FILE": str(marker), "EXIT_CODE": str(driver_exit), "YT_OPERATION_ID": "op"}
+    result = subprocess.run(["bash", "-c", "FLYT_HELPER=(true)\n" + tail], env=env, capture_output=True, text=True)
+    assert result.returncode == expected, result.stderr
+
+
+def test_operation_does_not_tolerate_the_script_failure_code():
+    for spec in (_build(_app_config()), _minicluster_spec(FlytConfig(service_name="svc"))):
+        assert spec["job_fails_tolerance"] == {
+            "max_fails_per_known_exit_code": {"64": 1},
+            "max_fails_unknown_exit_code": 10000,
+        }
 
 
 def test_minicluster_runner_runs_a_module_job(monkeypatch, tmp_path):

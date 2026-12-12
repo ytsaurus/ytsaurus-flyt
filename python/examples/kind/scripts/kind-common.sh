@@ -237,3 +237,24 @@ kind_patch_http_lb_service() {
     kubectl patch svc "$http_svc" -n "$ns" --type merge -p '{"spec":{"publishNotReadyAddresses":true}}' >/dev/null
   fi
 }
+
+# flyt's operations fail at once when the job's script fails itself (job_fails_tolerance of the spec), and YT
+# applies that option only with this flag of the controller agents. The token is the demo's admin password.
+kind_enable_job_fails_tolerance() {
+  local ns="$1"
+  local timeout_s="${2:-300}"
+  local deadline=$((SECONDS + timeout_s))
+  local pod
+
+  while (( SECONDS < deadline )); do
+    pod="$(kubectl get pods -n "$ns" -l app.kubernetes.io/component=yt-http-proxy \
+      -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+    if [[ -n "$pod" ]] && kubectl exec -n "$ns" "$pod" -- env YT_PROXY=localhost YT_TOKEN=password \
+      yt set //sys/controller_agents/config/enable_job_fails_tolerance '%true' >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 5
+  done
+
+  return 1
+}

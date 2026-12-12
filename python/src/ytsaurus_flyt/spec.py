@@ -22,6 +22,7 @@ from ytsaurus_flyt.run_script import (
     TASKMANAGER_TASK,
     _split_job_command_tokens_posix,
 )
+from ytsaurus_flyt.run_scripts.user_script import SCRIPT_FAILED_EXIT_CODE
 from ytsaurus_flyt.yt_client import proxy_url_from_client
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ FlinkCluster = Union[ApplicationCluster, MiniCluster]
 # Failed YT jobs before the operation fails; every TaskManager fails on its own (OOM, discovery timeout).
 DEFAULT_MAX_FAILED_JOB_COUNT = 10
 FAILED_JOBS_PER_TASKMANAGER = 5
+# YT's upper bound of max_failed_job_count: failures with other exit codes are limited by that option alone.
+MAX_FAILED_JOB_COUNT_LIMIT = 10000
 
 
 def flink_cluster(config: FlytConfig, flink_options: Mapping[str, str]) -> FlinkCluster:
@@ -213,7 +216,14 @@ def build_vanilla_operation_spec(
             layer_paths=operation_params.layer_paths,
         )
 
-    spec_dict: Dict[str, Any] = {}
+    # A job whose script failed itself fails the operation at once; any other failure has the whole budget.
+    # Needs enable_job_fails_tolerance in the controller agents' config: without it YT ignores the option.
+    spec_dict: Dict[str, Any] = {
+        "job_fails_tolerance": {
+            "max_fails_per_known_exit_code": {str(SCRIPT_FAILED_EXIT_CODE): 1},
+            "max_fails_unknown_exit_code": MAX_FAILED_JOB_COUNT_LIMIT,
+        }
+    }
     if title:
         spec_dict["title"] = title
     if operation_params.description:
@@ -225,8 +235,7 @@ def build_vanilla_operation_spec(
     if operation_params.acl is not None:
         builder.acl(operation_params.acl)
 
-    if spec_dict:
-        builder.spec(spec_dict)
+    builder.spec(spec_dict)
 
     builder.secure_vault(secure_vault)
 
