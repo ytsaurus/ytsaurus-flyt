@@ -1,8 +1,9 @@
-"""Runs the job's Python script and tells a script that ended with an error from a lost process.
+"""Runs the job's Python script and reports how it ended.
 
-A script ends with an error when it raises an exception or exits non-zero: a wrong query or wrong parameters,
-a Flink job that reached FAILED. Another run would end the same way, so the job exits with ``SCRIPT_FAILED_EXIT_CODE`` and the
-operation fails at once (``job_fails_tolerance`` of the spec). A lost JVM is not the script's failure.
+A script that raises an exception or exits with a non-zero code would end the same way on another run: a wrong
+query or wrong parameters, a Flink job that reached FAILED. The job then exits with ``SCRIPT_FAILED_EXIT_CODE``
+and the operation fails at once (``job_fails_tolerance`` of the spec). When the JVM is gone (killed, out of
+memory), the script is not at fault: the exception goes on and YT restarts the job.
 
 Usage: ``python -m ytsaurus_flyt.run_scripts.user_script <script.py | -m module> [args...]``. Standard library only.
 """
