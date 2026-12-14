@@ -29,7 +29,8 @@ Every other statement goes to Flink: `CREATE`, `DROP`, `ALTER`, `USE`, `LOAD`, `
 `EXECUTE STATEMENT SET BEGIN ... END`, `CREATE TABLE ... AS SELECT` and so on. Statements that only Flink's SQL
 client or SQL Gateway run, such as `SHOW JOBS`, `STOP JOB` and `REMOVE JAR`, fail.
 
-A streaming query that neither ends nor returns `--row-limit` rows holds the script at that statement.
+A streaming query that neither ends nor returns `--row-limit` rows is cancelled once it brings no row for
+a while, see [Query results](#query-results).
 
 ### Query results
 
@@ -43,6 +44,11 @@ deleted (`-D`). `flyt.sql.result-mode` says what the runner prints, as the resul
 
 `--row-limit` counts fetched changes in both modes, so `table` shows the result as of the moment the limit was
 reached; a row whose update was cut in half stays as it was. A batch query returns inserts only.
+
+A streaming query is cancelled once it brings no change for `flyt.sql.result-idle-timeout` (default `60 s`); before
+its first change the limit is `flyt.sql.result-start-timeout` (default `5 min`), since the cluster may still be
+starting. `0` waits forever. The result is what the query brought so far, marked as cut: a query over an endless
+source that goes silent after some rows ends this way. A batch query ends by itself and is not timed.
 
 ## Jobs
 

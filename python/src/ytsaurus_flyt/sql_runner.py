@@ -12,8 +12,10 @@ import itertools
 import json
 import logging
 import os
+import queue
 import re
 import sys
+import threading
 from enum import Enum
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -24,6 +26,12 @@ RUNTIME_MODE_KEY = "execution.runtime-mode"
 EXECUTION_TARGET_KEY = "execution.target"
 # `table` applies the changes of a query, `changelog` prints them: the result modes of Flink's SQL client.
 RESULT_MODE_KEY = "flyt.sql.result-mode"
+# How long a streaming query may bring no change before the runner takes what it has; 0 waits forever.
+RESULT_IDLE_TIMEOUT_KEY = "flyt.sql.result-idle-timeout"
+DEFAULT_RESULT_IDLE_TIMEOUT = 60.0
+# The same before the first change: the cluster may still be starting.
+RESULT_START_TIMEOUT_KEY = "flyt.sql.result-start-timeout"
+DEFAULT_RESULT_START_TIMEOUT = 300.0
 # The script itself, for a launcher that has no file to give the job.
 SCRIPT_ENV = "FLYT_SQL_SCRIPT"
 
@@ -240,12 +248,54 @@ def create_table_environment(mode: str, settings: Dict[str, str]) -> Any:
     return TableEnvironment.create(builder.build())
 
 
-def collect_rows(table_result: Any, limit: int) -> Tuple[List[Tuple[str, List[Any]]], bool]:
-    """Up to ``limit`` changes of a query result, each with its row kind; the flag says the result was cut."""
-    with table_result.collect() as it:
-        # stops at the limit without asking for the next row: a streaming query may never produce it
-        rows = [(_row_kind(row), _row_values(row)) for row in itertools.islice(it, limit)]
-    return rows, len(rows) >= limit
+def parse_duration(value: str) -> float:
+    """Seconds of a Flink duration such as ``30 s`` or ``5 min``."""
+    from pyflink.java_gateway import get_gateway
+
+    return get_gateway().jvm.org.apache.flink.util.TimeUtils.parseDuration(value).toMillis() / 1000
+
+
+def collect_rows(
+    table_result: Any, limit: int, start_timeout: Optional[float] = None, idle_timeout: Optional[float] = None
+) -> Tuple[List[Tuple[str, List[Any]]], bool]:
+    """Up to ``limit`` changes of a query result, each with its row kind; the flag says the result was cut.
+
+    The query is cancelled once it brings no change for ``idle_timeout`` seconds, ``start_timeout`` before the
+    first one.
+    """
+    if not start_timeout and not idle_timeout:
+        with table_result.collect() as it:
+            # stops at the limit without asking for the next row: a streaming query may never produce it
+            rows = [(_row_kind(row), _row_values(row)) for row in itertools.islice(it, limit)]
+        return rows, len(rows) >= limit
+
+    # collect() blocks on the next row, so a thread reads and this one watches the clock
+    changes: "queue.Queue[Any]" = queue.Queue()
+
+    def read() -> None:
+        try:
+            with table_result.collect() as it:
+                for row in itertools.islice(it, limit):
+                    changes.put((_row_kind(row), _row_values(row)))
+            changes.put(None)
+        except BaseException as exc:
+            changes.put(exc)
+
+    reader = threading.Thread(target=read, name="flyt-sql-collect", daemon=True)
+    reader.start()
+    rows = []
+    while True:
+        try:
+            change = changes.get(timeout=(idle_timeout if rows else start_timeout) or None)
+        except queue.Empty:
+            table_result.get_job_client().cancel().result()
+            reader.join(DEFAULT_RESULT_IDLE_TIMEOUT)
+            return rows, True
+        if change is None:
+            return rows, len(rows) >= limit
+        if isinstance(change, BaseException):
+            raise change
+        rows.append(change)
 
 
 class SqlScriptRunner:
@@ -346,7 +396,12 @@ class SqlScriptRunner:
         self.query_count += 1
         result = self.t_env.execute_sql(stmt)
         columns = result.get_table_schema().get_field_names()
-        collected, truncated = collect_rows(result, self.row_limit)
+        collected, truncated = collect_rows(
+            result,
+            self.row_limit,
+            self._result_timeout(RESULT_START_TIMEOUT_KEY, DEFAULT_RESULT_START_TIMEOUT),
+            self._result_timeout(RESULT_IDLE_TIMEOUT_KEY, DEFAULT_RESULT_IDLE_TIMEOUT),
+        )
         changes = [(kind, [None if v is None else str(v) for v in row]) for kind, row in collected]
         if self.t_env.get_config().get(RESULT_MODE_KEY, "table").strip().lower() == "table":
             rows = materialize(changes)
@@ -357,6 +412,13 @@ class SqlScriptRunner:
         # an event per row: other lines of the job's log may come between them
         for row in rows:
             _emit("row", values=row)
+
+    def _result_timeout(self, key: str, default: float) -> Optional[float]:
+        if self.batch:
+            # a batch query brings its rows at the end and ends by itself
+            return None
+        value = self.t_env.get_config().get(key, "").strip()
+        return parse_duration(value) if value else default
 
     def wait_for_jobs(self) -> None:
         """Both cluster modes end the Flink cluster with the script, so it stays until its jobs finish."""
