@@ -89,6 +89,7 @@ def test_both_modes_share_ports_and_restarts():
     app, mini = _props(), _mini_props()
     assert {k: app[k] for k in shared} == {k: mini[k] for k in shared}
     assert mini["restart-strategy.type"] == "exponential-delay"
+    assert mini["restart-strategy.exponential-delay.attempts-before-reset-backoff"] == "30"
     assert mini["heartbeat.timeout"] == "120000"
     assert mini["web.submit.enable"] == mini["web.cancel.enable"] == "false"
 

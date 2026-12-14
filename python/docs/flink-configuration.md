@@ -39,7 +39,8 @@ Both modes, overridable:
 
 | Key | Value | Why |
 |---|---|---|
-| `restart-strategy.type` | `exponential-delay` (no attempt limit) | without checkpointing Flink would not restart a failed job at all: the script would fail, and the operation with it |
+| `restart-strategy.type` | `exponential-delay` | without checkpointing Flink would not restart a failed job at all: the script would fail, and the operation with it |
+| `restart-strategy.exponential-delay.attempts-before-reset-backoff` | `30` | a job that fails right after every restart reaches `FAILED` in about 25 minutes and fails the operation instead of restarting forever; the count starts over once the job has run without a failure for `restart-strategy.exponential-delay.reset-backoff-threshold` (1 hour in Flink) |
 | `taskmanager.jvm-exit-on-oom` | `true` | an out-of-memory JVM dies and is restarted by YT instead of hanging in GC |
 | `heartbeat.timeout`, `heartbeat.interval`, `heartbeat.rpc-failure-threshold` | `120000`, `5000`, `9` | Flink's 50 s timeout loses TaskManagers on shared exec nodes to GC pauses and network hiccups |
 | `web.submit.enable`, `web.cancel.enable` | `false` | the REST API has no authentication and is reachable from the YT cluster network: it accepts no jar upload, and the web UI has no Cancel button (the REST API still cancels a job); stop a run by aborting the YT operation |
