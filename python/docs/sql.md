@@ -3,7 +3,7 @@
 `flyt run script.sql` runs a Flink SQL script: flyt's runner ([`sql_runner.py`](../src/ytsaurus_flyt/sql_runner.py))
 becomes the job, the script travels as a file of the operation, and there is no service wheel.
 A file with another extension is a SQL script with `flyt run --sql <file>`.
-Arguments after the script go to the runner: `--row-limit N`.
+Arguments after the script go to the runner: `--row-limit N` sets `flyt.sql.result-row-limit` for the run.
 See [examples/simple_sql](../examples/simple_sql).
 How another launcher runs a script without the CLI: [launcher-guide.md](launcher-guide.md#the-job).
 
@@ -22,14 +22,14 @@ The table is not the list of supported statements: it holds the kinds the runner
 |---|---|---|
 | `SET 'k' = 'v'` | Sets the option for the statements after it, see [Options](#options). A bare `SET` does nothing | Flink's SQL client and SQL Gateway implement `SET` and `RESET`, `execute_sql` does not |
 | `RESET 'k'`, `RESET` | The option, or every option the script has set, is the one of the job's Flink configuration again | |
-| `SELECT`, `WITH`, `VALUES`, a query in parentheses | Up to `--row-limit` rows (default 1000) are fetched and printed to the job's stderr, then the query is cancelled, see [Query results](#query-results) | The rows have to be fetched, and a streaming query never ends |
+| `SELECT`, `WITH`, `VALUES`, a query in parentheses | Up to `flyt.sql.result-row-limit` rows (default 1000) are fetched and printed to the job's stderr, then the query is cancelled, see [Query results](#query-results) | The rows have to be fetched, and a streaming query never ends |
 | `SHOW`, `DESCRIBE`, `DESC`, `EXPLAIN`, `CALL` | The result is printed to the job's stderr | Their result is rows as well |
 
 Every other statement goes to Flink: `CREATE`, `DROP`, `ALTER`, `USE`, `LOAD`, `ADD JAR`, `TRUNCATE`, `INSERT`,
 `EXECUTE STATEMENT SET BEGIN ... END`, `CREATE TABLE ... AS SELECT` and so on. Statements that only Flink's SQL
 client or SQL Gateway run, such as `SHOW JOBS`, `STOP JOB` and `REMOVE JAR`, fail.
 
-A streaming query that neither ends nor returns `--row-limit` rows is cancelled once it brings no row for
+A streaming query that neither ends nor returns that many rows is cancelled once it brings no row for
 a while, see [Query results](#query-results).
 
 ### Query results
@@ -42,9 +42,8 @@ deleted (`-D`). `flyt.sql.result-mode` says what the runner prints, as the resul
 | `table`, the default | The rows left after the fetched changes are applied |
 | `changelog` | Every fetched change, its kind in the first column `op` |
 
-`--row-limit` counts fetched changes in both modes, and `flyt.sql.result-row-limit` lowers it for the queries after
-it; the launcher's `--row-limit` stays the cap. So `table` shows the result as of the moment the limit was
-reached; a row whose update was cut in half stays as it was. A batch query returns inserts only.
+`flyt.sql.result-row-limit` counts fetched changes in both modes, so `table` shows the result as of the moment the
+limit was reached; a row whose update was cut in half stays as it was. A batch query returns inserts only.
 
 A streaming query is cancelled once it brings no change for `flyt.sql.result-idle-timeout` (default `60 s`); before
 its first change the limit is `flyt.sql.result-start-timeout` (default `5 min`), since the cluster may still be

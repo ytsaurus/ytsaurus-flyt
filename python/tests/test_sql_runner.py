@@ -202,20 +202,19 @@ def test_query_result_mode(capsys) -> None:
         def get_config(self):
             return types.SimpleNamespace(get=self.conf.get)
 
-    r.SqlScriptRunner(Env({}), row_limit=10).run(["SELECT 1"])
+    r.SqlScriptRunner(Env({})).run(["SELECT 1"])
     err = capsys.readouterr().err
     assert '"row_count": 1, "truncated": false, "columns": ["word", "cnt"]' in err
     assert err.count('"event": "row"') == 1 and '"values": ["a", "2"]' in err
 
-    # the script lowers the launcher's limit and cannot raise it
-    r.SqlScriptRunner(Env({r.RESULT_ROW_LIMIT_KEY: "1"}), row_limit=10, batch=True).run(["SELECT 1"])
+    r.SqlScriptRunner(Env({r.RESULT_ROW_LIMIT_KEY: "1"}), batch=True).run(["SELECT 1"])
     assert '"row_count": 1, "truncated": true' in capsys.readouterr().err
-    r.SqlScriptRunner(Env({r.RESULT_ROW_LIMIT_KEY: "100"}), row_limit=2, batch=True).run(["SELECT 1"])
     # two changes of the three: the update is cut in half
+    r.SqlScriptRunner(Env({r.RESULT_ROW_LIMIT_KEY: "2"}), batch=True).run(["SELECT 1"])
     err = capsys.readouterr().err
     assert '"truncated": true' in err and '"values": ["a", "1"]' in err
 
-    r.SqlScriptRunner(Env({r.RESULT_MODE_KEY: "changelog"}), row_limit=10).run(["SELECT 1"])
+    r.SqlScriptRunner(Env({r.RESULT_MODE_KEY: "changelog"})).run(["SELECT 1"])
     err = capsys.readouterr().err
     assert '"row_count": 3, "truncated": false, "columns": ["op", "word", "cnt"]' in err
     assert '"values": ["-U", "a", "1"]' in err and '"values": ["+U", "a", "2"]' in err
@@ -291,20 +290,21 @@ def test_runner_submits_jobs_where_they_stand_and_collects_queries(capsys) -> No
         "CREATE TABLE t (n BIGINT) WITH ('connector' = 'datagen')",
         "SET 'pipeline.name' = 'x'",
         "INSERT INTO a SELECT n FROM t",
+        "SET 'flyt.sql.result-row-limit' = '2'",
         "SELECT n FROM t",
         "INSERT INTO b SELECT n FROM t",
         "CREATE TABLE c AS SELECT n FROM t",
     ]
     env = FakeEnv()
-    runner = r.SqlScriptRunner(env, row_limit=2)
+    runner = r.SqlScriptRunner(env)
     runner.run(script)
     assert env.executed == [s for s in script if not s.startswith("SET")]
-    assert env.config.values == {"pipeline.name": "x"}
+    assert env.config.values == {"pipeline.name": "x", r.RESULT_ROW_LIMIT_KEY: "2"}
     # streaming: every job is submitted where it stands and waited for after the script
     assert waited == [] and runner.job_count == 3
     runner.wait_for_jobs()
     assert waited == ["a", "b", "c"]
-    # the query is cut at --row-limit and echoed to the job log
+    # the query is cut at the row limit and echoed to the job log
     err = capsys.readouterr().err
     assert '"event": "query_result", "row_count": 2, "truncated": true, "columns": ["n"]' in err
     assert err.count('"event": "row"') == 2 and '"event": "row", "values": ["1"]' in err
@@ -312,13 +312,13 @@ def test_runner_submits_jobs_where_they_stand_and_collects_queries(capsys) -> No
 
     # batch: a job ends before the next statement runs, which may read what it wrote
     waited.clear()
-    batch = r.SqlScriptRunner(FakeEnv(), row_limit=2, batch=True)
+    batch = r.SqlScriptRunner(FakeEnv(), batch=True)
     batch.run(script[:3])
     assert waited == ["a"] and batch.job_results == []
 
     # minicluster: nothing that may start a job follows a running one
     env = FakeEnv()
-    single = r.SqlScriptRunner(env, row_limit=2, one_job=True)
+    single = r.SqlScriptRunner(env, one_job=True)
     single.run([*script[:3], "SET 'pipeline.name' = 'y'", "SHOW TABLES"])
     for stmt in ("SELECT n FROM t", "INSERT INTO b SELECT n FROM t", "DROP TABLE t"):
         with pytest.raises(RuntimeError, match="one job at a time and job a of the script is running"):
@@ -344,7 +344,7 @@ def test_statement_failed_reports_the_java_cause_chain(capsys) -> None:
         def execute_sql(self, s):
             raise Py4JError("long java stack trace")
 
-    runner = r.SqlScriptRunner(Env(), row_limit=1)
+    runner = r.SqlScriptRunner(Env())
     with pytest.raises(Py4JError):
         runner.run(["DROP TABLE x"], first_index=2)  # after two leading SETs of the script
     event = json.loads(capsys.readouterr().err.split("FLYT_SQL ", 1)[1])
@@ -371,7 +371,7 @@ def test_statement_failed_reports_the_java_cause_chain(capsys) -> None:
 
 @pytest.mark.parametrize("stmt", ["SET 'execution.runtime-mode' = 'batch'", "RESET 'execution.runtime-mode'"])
 def test_runtime_mode_after_the_first_statement_fails(stmt: str, capsys) -> None:
-    runner = r.SqlScriptRunner(object(), row_limit=1)
+    runner = r.SqlScriptRunner(object())
     with pytest.raises(ValueError, match="cannot change after the first statement"):
         runner.run([stmt], first_index=1)
     assert '"event": "statement_failed", "index": 1, "kind": "set"' in capsys.readouterr().err
@@ -415,7 +415,7 @@ def test_reset_takes_back_what_the_script_has_set() -> None:
             return self.config
 
     own, root = Env.config.configuration, JavaTableConfig.root
-    runner = r.SqlScriptRunner(Env(), row_limit=1, set_keys={"lead": "1"}, context={"ctx": "job", "a": "0"})
+    runner = r.SqlScriptRunner(Env(), set_keys={"lead": "1"}, context={"ctx": "job", "a": "0"})
     runner.run(["SET 'a' = '1'", "SET 'b' = '2'", "SET 'ctx' = 'script'", "RESET 'a'"])
     assert own == {"b": "2", "ctx": "script"}
     # back to the job's value where it has one

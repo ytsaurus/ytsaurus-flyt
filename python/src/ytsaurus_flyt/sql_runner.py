@@ -26,7 +26,7 @@ RUNTIME_MODE_KEY = "execution.runtime-mode"
 EXECUTION_TARGET_KEY = "execution.target"
 # `table` applies the changes of a query, `changelog` prints them: the result modes of Flink's SQL client.
 RESULT_MODE_KEY = "flyt.sql.result-mode"
-# Lowers --row-limit for the queries after it.
+# How many changes of a query are fetched; --row-limit of the runner sets it over the job's configuration.
 RESULT_ROW_LIMIT_KEY = "flyt.sql.result-row-limit"
 # How long a streaming query may bring no change before the runner takes what it has; 0 waits forever.
 RESULT_IDLE_TIMEOUT_KEY = "flyt.sql.result-idle-timeout"
@@ -305,14 +305,12 @@ class SqlScriptRunner:
         self,
         t_env: Any,
         *,
-        row_limit: int,
         batch: bool = False,
         one_job: bool = False,
         set_keys: Iterable[str] = (),
         context: Optional[Dict[str, str]] = None,
     ) -> None:
         self.t_env = t_env
-        self.row_limit = row_limit
         self.batch = batch
         # minicluster mode: every job starts a MiniCluster on the ports of the YT job
         self.one_job = one_job
@@ -417,8 +415,7 @@ class SqlScriptRunner:
 
     def _result_row_limit(self) -> int:
         value = self.t_env.get_config().get(RESULT_ROW_LIMIT_KEY, "").strip()
-        # --row-limit is the launcher's cap: the script cannot go over it
-        return min(int(value), self.row_limit) if value else self.row_limit
+        return int(value) if value else DEFAULT_ROW_LIMIT
 
     def _result_timeout(self, key: str, default: float) -> Optional[float]:
         if self.batch:
@@ -436,7 +433,7 @@ class SqlScriptRunner:
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="flyt-sql-runner", description="Execute a Flink SQL script with PyFlink.")
     parser.add_argument("script", nargs="?", help=f"Path to the .sql file; without it the script is ${SCRIPT_ENV}.")
-    parser.add_argument("--row-limit", type=int, default=DEFAULT_ROW_LIMIT, help="Max SELECT rows printed.")
+    parser.add_argument("--row-limit", type=int, help=f"Max SELECT rows printed: sets {RESULT_ROW_LIMIT_KEY}.")
     return parser
 
 
@@ -454,7 +451,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     return 0
 
 
-def run_script(path: Optional[str], row_limit: int) -> None:
+def run_script(path: Optional[str], row_limit: Optional[int] = None) -> None:
     if path is None:
         text = os.environ[SCRIPT_ENV]
     else:
@@ -467,14 +464,16 @@ def run_script(path: Optional[str], row_limit: int) -> None:
 
     settings, remaining = leading_settings(statements)
     context = context_configuration()
+    # --row-limit goes over the job's configuration, a SET of the script over it
+    given = {} if row_limit is None else {RESULT_ROW_LIMIT_KEY: str(row_limit)}
+    context.update(given)
     mode = resolve_mode(settings, context.get(RUNTIME_MODE_KEY, ""))
     settings.pop(RUNTIME_MODE_KEY, None)
     _emit("script_started", statements=len(statements), mode=mode, settings=sorted(settings))
 
-    t_env = create_table_environment(mode, settings)
+    t_env = create_table_environment(mode, {**given, **settings})
     runner = SqlScriptRunner(
         t_env,
-        row_limit=row_limit,
         batch=mode == "batch",
         one_job=t_env.get_config().get(EXECUTION_TARGET_KEY, "") == "local",
         set_keys=settings,
