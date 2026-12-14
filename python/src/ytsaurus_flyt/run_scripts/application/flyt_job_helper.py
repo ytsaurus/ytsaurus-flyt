@@ -1,4 +1,4 @@
-"""In-job helper for flyt application mode: JobManager discovery and operation completion.
+"""In-job helper for flyt application mode: JobManager discovery and the end of the operation.
 
 Runs inside YT jobs with the layer's Python, standard library only. Talks to the YT HTTP proxy
 (``FLYT_YT_PROXY``) with the operation's token (``YT_SECURE_VAULT_YT_TOKEN``).
@@ -26,8 +26,6 @@ REST_TIMEOUT_S = 5
 TCP_PROBE_TIMEOUT_S = 3
 DEFAULT_RPC_PORT = 6123
 YT_UNKNOWN_PARAMETER_CODE = 1
-# An operation in these states has taken an earlier complete_operation whose answer got lost.
-FINISHING_OPERATION_STATES = ("completing", "completed")
 
 
 def _log(msg):
@@ -321,37 +319,6 @@ def cmd_wait_job_completed(args):
     return 0
 
 
-def _operation_finishing(operation_id):
-    try:
-        resp = yt_request("get_operation", {"operation_id": operation_id, "attributes": "state"})
-    except Exception as e:  # noqa: BLE001 - the caller retries
-        _log("get_operation failed: %s" % e)
-        return False
-    return resp.get("state") in FINISHING_OPERATION_STATES
-
-
-def cmd_complete_operation(args):
-    """Retries until YT takes the request. Only a shortcut: without it the TaskManagers still exit 0 once
-    they see the JobManager job completed (``wait-job-completed``), and the operation completes."""
-
-    def attempt():
-        try:
-            yt_request("complete_operation", {"operation_id": args.operation_id}, method="POST")
-            _log("operation %s completed" % args.operation_id)
-            return True
-        except Exception as e:  # noqa: BLE001 - transient proxy and network errors
-            if _operation_finishing(args.operation_id):
-                _log("operation %s is already completing" % args.operation_id)
-                return True
-            _log("complete_operation failed (will retry): %s" % e)
-            return None
-
-    if _retry(attempt, args.timeout, args.poll_interval) is None:
-        _log("complete_operation for %s kept failing for %ss" % (args.operation_id, args.timeout))
-        return 1
-    return 0
-
-
 def build_parser():
     p = argparse.ArgumentParser(prog="flyt_job_helper")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -363,12 +330,6 @@ def build_parser():
     s.add_argument("--timeout", type=float, default=300.0)
     s.add_argument("--poll-interval", type=float, default=POLL_INTERVAL_MIN_S)
     s.set_defaults(func=cmd_wait_jobmanager)
-
-    s = sub.add_parser("complete-operation")
-    s.add_argument("--operation-id", required=True)
-    s.add_argument("--timeout", type=float, default=120.0)
-    s.add_argument("--poll-interval", type=float, default=POLL_INTERVAL_MIN_S)
-    s.set_defaults(func=cmd_complete_operation)
 
     s = sub.add_parser("wait-job-completed")
     s.add_argument("--operation-id", required=True)

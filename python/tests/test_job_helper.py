@@ -200,48 +200,6 @@ def test_fetch_jobmanager_config_returns_none_when_rest_is_down(helper, monkeypa
     assert helper.fetch_jobmanager_config("2a02::fb", 27050) is None
 
 
-def test_complete_operation_command(helper, monkeypatch):
-    calls = []
-    monkeypatch.setattr(helper, "yt_request", lambda c, p, body=None, method=None: calls.append((c, p, method)) or {})
-    assert helper.main(["complete-operation", "--operation-id", "op-1"]) == 0
-    assert calls == [("complete_operation", {"operation_id": "op-1"}, "POST")]
-
-
-def test_complete_operation_retries_transient_errors(helper, monkeypatch):
-    calls = []
-
-    def flaky(command, params, body=None, method=None):
-        calls.append(command)
-        if command == "complete_operation" and calls.count("complete_operation") < 3:
-            raise OSError("proxy unavailable")
-        return {"state": "running"}
-
-    monkeypatch.setattr(helper, "yt_request", flaky)
-    monkeypatch.setattr(helper.time, "sleep", lambda s: None)
-    assert helper.main(["complete-operation", "--operation-id", "op-1"]) == 0
-    assert calls.count("complete_operation") == 3
-
-
-def test_complete_operation_accepts_an_operation_that_is_already_completing(helper, monkeypatch):
-    def answer(command, params, body=None, method=None):
-        if command == "complete_operation":
-            raise helper.YtError(400, {"message": "operation is in state completing"})
-        assert params["attributes"] == "state"
-        return {"state": "completing"}
-
-    monkeypatch.setattr(helper, "yt_request", answer)
-    assert helper.main(["complete-operation", "--operation-id", "op-1"]) == 0
-
-
-def test_complete_operation_gives_up_after_the_timeout(helper, monkeypatch):
-    def down(command, params, body=None, method=None):
-        raise OSError("proxy unavailable")
-
-    monkeypatch.setattr(helper, "yt_request", down)
-    monkeypatch.setattr(helper.time, "sleep", lambda s: None)
-    assert helper.main(["complete-operation", "--operation-id", "op-1", "--timeout", "0"]) == 1
-
-
 def test_yt_request_builds_v4_url_headers_and_decodes_json(helper, monkeypatch):
     seen = {}
 
