@@ -11,6 +11,9 @@ cat >> "$FLINK_CONF_DIR/log4j-console.properties" <<'FLYT_LOG4J_EOF'
 
 logger.flytPythonEnv.name = org.apache.flink.client.python.PythonEnvUtils
 logger.flytPythonEnv.level = WARN
+# PythonDriver prints every line of the script and logs it too: keep the printed one.
+logger.flytPythonDriver.name = org.apache.flink.client.python.PythonDriver
+logger.flytPythonDriver.level = WARN
 FLYT_LOG4J_EOF
 # SLOT_IP is the address reachable by clients (Web UI). Job-to-job traffic must use the fastbone
 # address where YT provides one: the default (backbone) address is filtered between containers.
