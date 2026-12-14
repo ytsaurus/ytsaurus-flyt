@@ -78,9 +78,9 @@ arguments. It runs in the directory `python` of the sandbox, so a file of the op
   `max_speculative_job_count_per_task: 0`; with `layer_paths` also `tmpfs_path: "."`.
 - `max_failed_job_count`, `network_project` and `extra_environment` come from the environment, see the table above.
 - `job_fails_tolerance` is `{max_fails_per_known_exit_code: {"64": 1}, max_fails_unknown_exit_code: 10000}`. A job
-  exits with 64 when its script ended with an error, that is raised an exception or exited non-zero. That happens
-  with a wrong query or wrong parameters, and when the Flink job reached `FAILED`. Another run would end the same
-  way, so the operation fails at once. A job
+  exits with 64 when its script raises an exception or exits with a non-zero code. That happens with a wrong query
+  or wrong parameters, and when the Flink job reached `FAILED`. Another run would end the same way, so the
+  operation fails at once. A job
   that lost its process (the memory limit, a killed JVM) exits with another code and YT restarts it within
   `max_failed_job_count`. YT applies the option only with `enable_job_fails_tolerance` set in
   `//sys/controller_agents/config`; without it a failed script is re-run until `max_failed_job_count` as well.
