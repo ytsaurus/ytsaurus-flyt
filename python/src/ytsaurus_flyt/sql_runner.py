@@ -26,6 +26,8 @@ RUNTIME_MODE_KEY = "execution.runtime-mode"
 EXECUTION_TARGET_KEY = "execution.target"
 # `table` applies the changes of a query, `changelog` prints them: the result modes of Flink's SQL client.
 RESULT_MODE_KEY = "flyt.sql.result-mode"
+# Lowers --row-limit for the queries after it.
+RESULT_ROW_LIMIT_KEY = "flyt.sql.result-row-limit"
 # How long a streaming query may bring no change before the runner takes what it has; 0 waits forever.
 RESULT_IDLE_TIMEOUT_KEY = "flyt.sql.result-idle-timeout"
 DEFAULT_RESULT_IDLE_TIMEOUT = 60.0
@@ -398,7 +400,7 @@ class SqlScriptRunner:
         columns = result.get_table_schema().get_field_names()
         collected, truncated = collect_rows(
             result,
-            self.row_limit,
+            self._result_row_limit(),
             self._result_timeout(RESULT_START_TIMEOUT_KEY, DEFAULT_RESULT_START_TIMEOUT),
             self._result_timeout(RESULT_IDLE_TIMEOUT_KEY, DEFAULT_RESULT_IDLE_TIMEOUT),
         )
@@ -412,6 +414,11 @@ class SqlScriptRunner:
         # an event per row: other lines of the job's log may come between them
         for row in rows:
             _emit("row", values=row)
+
+    def _result_row_limit(self) -> int:
+        value = self.t_env.get_config().get(RESULT_ROW_LIMIT_KEY, "").strip()
+        # --row-limit is the launcher's cap: the script cannot go over it
+        return min(int(value), self.row_limit) if value else self.row_limit
 
     def _result_timeout(self, key: str, default: float) -> Optional[float]:
         if self.batch:

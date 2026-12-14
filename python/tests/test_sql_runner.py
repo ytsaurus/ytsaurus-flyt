@@ -207,6 +207,14 @@ def test_query_result_mode(capsys) -> None:
     assert '"row_count": 1, "truncated": false, "columns": ["word", "cnt"]' in err
     assert err.count('"event": "row"') == 1 and '"values": ["a", "2"]' in err
 
+    # the script lowers the launcher's limit and cannot raise it
+    r.SqlScriptRunner(Env({r.RESULT_ROW_LIMIT_KEY: "1"}), row_limit=10, batch=True).run(["SELECT 1"])
+    assert '"row_count": 1, "truncated": true' in capsys.readouterr().err
+    r.SqlScriptRunner(Env({r.RESULT_ROW_LIMIT_KEY: "100"}), row_limit=2, batch=True).run(["SELECT 1"])
+    # two changes of the three: the update is cut in half
+    err = capsys.readouterr().err
+    assert '"truncated": true' in err and '"values": ["a", "1"]' in err
+
     r.SqlScriptRunner(Env({r.RESULT_MODE_KEY: "changelog"}), row_limit=10).run(["SELECT 1"])
     err = capsys.readouterr().err
     assert '"row_count": 3, "truncated": false, "columns": ["op", "word", "cnt"]' in err
