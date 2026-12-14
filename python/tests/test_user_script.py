@@ -1,12 +1,25 @@
 """The runner of the job's Python script (run_scripts/user_script.py): which failures are the script's own."""
 
+import sys
+import types
+
 import pytest
 
 from ytsaurus_flyt.run_scripts import user_script
 
 
-class Py4JNetworkError(Exception):
-    pass
+def _gateway(monkeypatch, alive):
+    """PyFlink's gateway of the script: the runner asks its JVM for the time."""
+
+    def current_time_millis():
+        if not alive:
+            raise RuntimeError("An error occurred while calling z:java.lang.System.currentTimeMillis")
+        return 0
+
+    system = types.SimpleNamespace(currentTimeMillis=current_time_millis)
+    jvm = types.SimpleNamespace(java=types.SimpleNamespace(lang=types.SimpleNamespace(System=system)))
+    module = types.SimpleNamespace(_gateway=types.SimpleNamespace(jvm=jvm))
+    monkeypatch.setitem(sys.modules, "pyflink.java_gateway", module)
 
 
 def _run(tmp_path, monkeypatch, body):
@@ -34,12 +47,18 @@ def test_a_finished_script_is_not_a_failure(tmp_path, monkeypatch, body):
     assert not marker.exists()
 
 
+def test_a_script_that_failed_with_a_live_jvm_exits_with_the_script_failure_code(tmp_path, monkeypatch):
+    script, marker = _run(tmp_path, monkeypatch, "raise RuntimeError('the job has failed')")
+    _gateway(monkeypatch, alive=True)
+    with pytest.raises(SystemExit) as exit_info:
+        user_script.main([str(script)])
+    assert exit_info.value.code == 64
+    assert marker.exists()
+
+
 def test_a_lost_jvm_is_not_the_script_failure(tmp_path, monkeypatch):
-    body = (
-        "from tests.test_user_script import Py4JNetworkError\n"
-        "try:\n    raise Py4JNetworkError('gone')\nexcept Exception as e:\n    raise RuntimeError('call failed') from e"
-    )
-    script, marker = _run(tmp_path, monkeypatch, body)
+    script, marker = _run(tmp_path, monkeypatch, "raise RuntimeError('An error occurred while calling o1.wait')")
+    _gateway(monkeypatch, alive=False)
     with pytest.raises(RuntimeError):
         user_script.main([str(script)])
     assert not marker.exists()

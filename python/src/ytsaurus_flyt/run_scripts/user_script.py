@@ -18,14 +18,15 @@ SCRIPT_FAILED_EXIT_CODE = 64
 SCRIPT_FAILED_FILE_ENV = "FLYT_SCRIPT_FAILED_FILE"
 
 
-def _jvm_is_lost(exc):
-    """py4j raises Py4JNetworkError when the gateway JVM is gone (killed, out of memory)."""
-    seen = set()
-    while exc is not None and id(exc) not in seen:
-        if type(exc).__name__ == "Py4JNetworkError":
-            return True
-        seen.add(id(exc))
-        exc = exc.__cause__ or exc.__context__
+def _jvm_is_lost():
+    """Asks the JVM of PyFlink's gateway: py4j raises a plain Py4JError for a call the JVM died under."""
+    gateway = getattr(sys.modules.get("pyflink.java_gateway"), "_gateway", None)
+    if gateway is None:
+        return False
+    try:
+        gateway.jvm.java.lang.System.currentTimeMillis()
+    except Exception:
+        return True
     return False
 
 
@@ -49,8 +50,8 @@ def main(argv):
             return
         if not isinstance(exc.code, int):
             print(exc.code, file=sys.stderr)
-    except Exception as exc:
-        if _jvm_is_lost(exc):
+    except Exception:
+        if _jvm_is_lost():
             raise
         traceback.print_exc()
     marker = os.environ.get(SCRIPT_FAILED_FILE_ENV)
