@@ -26,9 +26,9 @@ public class EnvCredentialsProvider implements CredentialsProvider {
     }
 
     static OAuthCredentialsConfig fromEnvironment(Map<String, String> environment) {
-        String username = environment.get(YT_USERNAME_ENV);
+        String username = environment.getOrDefault(YT_USERNAME_ENV, environment.get(YT_USER_ENV));
         return new OAuthCredentialsConfig(
-                username != null ? username : environment.get(YT_USER_ENV),
+                username,
                 environment.get(YT_TOKEN_ENV));
     }
 }
