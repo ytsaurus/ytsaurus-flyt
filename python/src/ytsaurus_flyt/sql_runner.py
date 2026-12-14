@@ -22,6 +22,8 @@ logger = logging.getLogger("flyt.sql_runner")
 DEFAULT_ROW_LIMIT = 1000
 RUNTIME_MODE_KEY = "execution.runtime-mode"
 EXECUTION_TARGET_KEY = "execution.target"
+# `table` applies the changes of a query, `changelog` prints them: the result modes of Flink's SQL client.
+RESULT_MODE_KEY = "flyt.sql.result-mode"
 # The script itself, for a launcher that has no file to give the job.
 SCRIPT_ENV = "FLYT_SQL_SCRIPT"
 
@@ -162,6 +164,35 @@ def _row_values(row: Any) -> List[Any]:
     return list(values) if values is not None else list(row)
 
 
+def _row_kind(row: Any) -> str:
+    kind = getattr(row, "get_row_kind", None)
+    return str(kind()) if kind is not None else "+I"
+
+
+def materialize(changes: Sequence[Tuple[str, List[Optional[str]]]]) -> List[List[Optional[str]]]:
+    """The rows that the changes of a query leave: -U and -D take a row equal to theirs back."""
+    counts: Dict[Tuple[Optional[str], ...], int] = {}
+    # rows taken back by a -U whose +U has not come: the changes may end between the two
+    updated: List[Tuple[Optional[str], ...]] = []
+    for kind, values in changes:
+        key = tuple(values)
+        if kind in ("+I", "+U"):
+            counts[key] = counts.get(key, 0) + 1
+            if kind == "+U" and updated:
+                # updates of several rows interleave: the old row is the one closest to the new
+                updated.remove(max(updated, key=lambda old: sum(x == y for x, y in zip(old, key))))
+            continue
+        if kind == "-U":
+            updated.append(key)
+        if counts.get(key, 0) > 1:
+            counts[key] -= 1
+        else:
+            counts.pop(key, None)
+    for key in updated:
+        counts[key] = counts.get(key, 0) + 1
+    return [list(key) for key, count in counts.items() for _ in range(count)]
+
+
 def _emit(event: str, **fields: Any) -> None:
     """Machine-readable progress line on stderr (``FLYT_SQL {json}``) for callers such as a QT engine."""
     payload = {"event": event, **fields}
@@ -209,11 +240,11 @@ def create_table_environment(mode: str, settings: Dict[str, str]) -> Any:
     return TableEnvironment.create(builder.build())
 
 
-def collect_rows(table_result: Any, limit: int) -> Tuple[List[List[Any]], bool]:
-    """Up to ``limit`` rows from a query result; the flag says the result was cut at the limit."""
+def collect_rows(table_result: Any, limit: int) -> Tuple[List[Tuple[str, List[Any]]], bool]:
+    """Up to ``limit`` changes of a query result, each with its row kind; the flag says the result was cut."""
     with table_result.collect() as it:
         # stops at the limit without asking for the next row: a streaming query may never produce it
-        rows = [_row_values(row) for row in itertools.islice(it, limit)]
+        rows = [(_row_kind(row), _row_values(row)) for row in itertools.islice(it, limit)]
     return rows, len(rows) >= limit
 
 
@@ -315,11 +346,17 @@ class SqlScriptRunner:
         self.query_count += 1
         result = self.t_env.execute_sql(stmt)
         columns = result.get_table_schema().get_field_names()
-        rows, truncated = collect_rows(result, self.row_limit)
+        collected, truncated = collect_rows(result, self.row_limit)
+        changes = [(kind, [None if v is None else str(v) for v in row]) for kind, row in collected]
+        if self.t_env.get_config().get(RESULT_MODE_KEY, "table").strip().lower() == "table":
+            rows = materialize(changes)
+        else:
+            columns = ["op", *columns]
+            rows = [[kind, *values] for kind, values in changes]
         _emit("query_result", row_count=len(rows), truncated=truncated, columns=columns)
         # an event per row: other lines of the job's log may come between them
         for row in rows:
-            _emit("row", values=[None if v is None else str(v) for v in row])
+            _emit("row", values=row)
 
     def wait_for_jobs(self) -> None:
         """Both cluster modes end the Flink cluster with the script, so it stays until its jobs finish."""

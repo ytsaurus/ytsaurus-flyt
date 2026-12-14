@@ -1,6 +1,8 @@
 """Pure helpers of the bundled SQL runner (no PyFlink needed)."""
 
+import contextlib
 import json
+import types
 
 import pytest
 
@@ -115,9 +117,63 @@ def test_collect_rows_stops_at_the_limit_without_reading_further() -> None:
 
             return It()
 
-    assert r.collect_rows(Result(), 2) == ([[1], [2]], True)
+    assert r.collect_rows(Result(), 2) == ([("+I", [1]), ("+I", [2])], True)
     assert r.collect_rows(Result(), 0) == ([], True)
     assert closed == [True, True]
+
+
+def test_materialize_applies_the_changes_of_a_query() -> None:
+    changes = [
+        ("+I", ["a", "1"]),
+        ("+I", ["b", "1"]),
+        ("-U", ["a", "1"]),
+        ("+U", ["a", "2"]),
+        ("+I", ["c", None]),
+        ("+I", ["c", None]),
+        ("-D", ["c", None]),
+        ("-D", ["gone", "1"]),
+    ]
+    assert r.materialize(changes) == [["b", "1"], ["a", "2"], ["c", None]]
+    # cut between a -U and its +U: the row stays as it was, whatever other updates came in between
+    cut = [("+I", ["a", "1"]), ("+I", ["b", "1"]), ("-U", ["a", "1"]), ("-U", ["b", "1"]), ("+U", ["b", "2"])]
+    assert r.materialize(cut) == [["b", "2"], ["a", "1"]]
+
+
+def test_query_result_mode(capsys) -> None:
+    class Row(list):
+        def __init__(self, kind, values):
+            super().__init__(values)
+            self.kind = kind
+
+        def get_row_kind(self):
+            return self.kind
+
+    class Result:
+        def collect(self):
+            return contextlib.nullcontext(iter([Row("+I", ["a", 1]), Row("-U", ["a", 1]), Row("+U", ["a", 2])]))
+
+        def get_table_schema(self):
+            return types.SimpleNamespace(get_field_names=lambda: ["word", "cnt"])
+
+    class Env:
+        def __init__(self, conf):
+            self.conf = conf
+
+        def execute_sql(self, s):
+            return Result()
+
+        def get_config(self):
+            return types.SimpleNamespace(get=self.conf.get)
+
+    r.SqlScriptRunner(Env({}), row_limit=10).run(["SELECT 1"])
+    err = capsys.readouterr().err
+    assert '"row_count": 1, "truncated": false, "columns": ["word", "cnt"]' in err
+    assert err.count('"event": "row"') == 1 and '"values": ["a", "2"]' in err
+
+    r.SqlScriptRunner(Env({r.RESULT_MODE_KEY: "changelog"}), row_limit=10).run(["SELECT 1"])
+    err = capsys.readouterr().err
+    assert '"row_count": 3, "truncated": false, "columns": ["op", "word", "cnt"]' in err
+    assert '"values": ["-U", "a", "1"]' in err and '"values": ["+U", "a", "2"]' in err
 
 
 def test_runner_submits_jobs_where_they_stand_and_collects_queries(capsys) -> None:
@@ -169,6 +225,9 @@ def test_runner_submits_jobs_where_they_stand_and_collects_queries(capsys) -> No
 
         def set(self, k, v):
             self.values[k] = v
+
+        def get(self, k, default):
+            return self.values.get(k, default)
 
     class FakeEnv:
         def __init__(self):
