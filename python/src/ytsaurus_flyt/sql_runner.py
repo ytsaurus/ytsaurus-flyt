@@ -37,6 +37,7 @@ RESULT_START_TIMEOUT_KEY = "flyt.sql.result-start-timeout"
 DEFAULT_RESULT_START_TIMEOUT = 300.0
 # The script itself, for a launcher that has no file to give the job.
 SCRIPT_ENV = "FLYT_SQL_SCRIPT"
+EVENT_PREFIX = "FLYT_SQL "
 
 
 class StatementKind(str, Enum):
@@ -203,7 +204,7 @@ def materialize(changes: Sequence[Tuple[str, List[Optional[str]]]], cut: bool = 
 def _emit(event: str, **fields: Any) -> None:
     """Machine-readable progress line on stderr (``FLYT_SQL {json}``) for callers such as a QT engine."""
     payload = {"event": event, **fields}
-    print("FLYT_SQL " + json.dumps(payload, ensure_ascii=False, default=str), file=sys.stderr, flush=True)
+    print(EVENT_PREFIX + json.dumps(payload, ensure_ascii=False, default=str), file=sys.stderr, flush=True)
 
 
 def error_message(exc: BaseException) -> str:

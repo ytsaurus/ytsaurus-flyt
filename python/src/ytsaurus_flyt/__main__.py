@@ -13,6 +13,7 @@ from typing import Any, Dict, Optional, Tuple
 
 import click
 import yaml
+from yt.wrapper.errors import YtOperationFailedError
 
 from ytsaurus_flyt.cli_helpers import (
     find_pyproject_for_job,
@@ -48,7 +49,14 @@ from ytsaurus_flyt.profiles import (
     save_profile_dict,
     write_active_profile_name,
 )
-from ytsaurus_flyt.sql_job import SQL_JOB_COMMAND, SQL_JOB_SERVICE_NAME, upload_sql_script
+from ytsaurus_flyt.sql_job import (
+    SQL_JOB_COMMAND,
+    SQL_JOB_SERVICE_NAME,
+    format_results,
+    read_sql_events,
+    script_error,
+    upload_sql_script,
+)
 from ytsaurus_flyt.sql_runner import build_arg_parser as sql_arg_parser
 from ytsaurus_flyt.validate_config import validate_flyt_config
 from ytsaurus_flyt.yt_client import env_yt_token, make_yt_client
@@ -540,9 +548,10 @@ def run(
         watcher: contextlib.AbstractContextManager = (
             FlinkUIWatcher(proxy=proxy_f, open_in_browser=not headless) if not detach else contextlib.nullcontext()
         )
+        failure: Optional[YtOperationFailedError] = None
         with watcher:
             try:
-                launch_vanilla_job(
+                operation = launch_vanilla_job(
                     config=cfg,
                     yt_client=yt_client,
                     job_command=job_command,
@@ -555,6 +564,22 @@ def run(
                 )
             except (FlinkConfigError, LayerNotFoundError) as e:
                 raise click.ClickException(str(e)) from e
+            except YtOperationFailedError as e:
+                if not is_sql:
+                    raise
+                failure = e
+        if is_sql and not detach:
+            # a failed script has reported the queries before the failure and the failure itself
+            events = read_sql_events(yt_client, failure.attributes["id"] if failure else operation.id)
+            if events is None and failure is None:
+                click.echo("The script's results have not arrived: see the stderr of its job.", err=True)
+            for table in format_results(events or []):
+                click.echo("\n" + table)
+            if failure is not None:
+                error = script_error(events or [])
+                if error is None:
+                    raise failure
+                raise click.ClickException(f"{error}\nOperation: {failure.attributes['url']}")
 
 
 @cli.command("jobshell")
