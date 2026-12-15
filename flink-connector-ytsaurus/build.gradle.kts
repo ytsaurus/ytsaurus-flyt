@@ -1,5 +1,5 @@
 group = "tech.ytsaurus.flyt.connectors.ytsaurus"
-version = "2.0.0"
+version = "2.0.1-SNAPSHOT"
 
 plugins {
     id("com.peterabeles.gversion") version "1.10.3"
@@ -83,6 +83,7 @@ tasks.shadowJar {
     // User protobuf jars can also contain NYT.Extension. Isolate the connector's generated classes
     // together with protobuf to avoid mixing shaded and unshaded descriptor types.
     relocate("NYT", "tech.ytsaurus.flyt.connectors.ytsaurus.shaded.NYT")
+    relocate("com.github.benmanes.caffeine", "tech.ytsaurus.flyt.connectors.ytsaurus.shaded.com.github.benmanes.caffeine")
 }
 
 tasks.withType<Checkstyle> {
