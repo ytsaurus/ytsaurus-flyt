@@ -155,6 +155,10 @@ def build_vanilla_operation_spec(
     else:
         # JVM flags go to config.yaml (env.java.*): FLINK_ENV_JAVA_OPTS would make the gateway ignore them.
         logger.info("MiniCluster job: %d cpu, %dm", cluster.cpu, cluster.memory // MIB)
+        # the job puts the address of the Flink Web UI into the operation's description
+        proxy_url = proxy_url_from_client(yt_client) if yt_client is not None else None
+        if proxy_url is not None:
+            environment[FLYT_YT_PROXY_ENV] = job_yt_proxy(yt_client, proxy_url, config.job_yt_proxy)
     job = job_description(job_command, config, service_name, cluster.flink_options)
     environment[FLYT_JOB_ENV] = json.dumps(job, sort_keys=True)
     if unpack_squashfs_layers:

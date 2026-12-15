@@ -26,7 +26,7 @@ The service field `version` (1 today) is there for incompatible changes of the d
 | `flink_config_override`, `base_flink_conf_path` | Flink options of every run. The launcher reads the file (a Flink `config.yaml`, nested or flat keys), lays the keys of `flink_config_override` over it and passes the flat result as `flink_options` of `FLYT_JOB` |
 | `jar_scan_folder`, `runtime_jar_basenames`, `extra_file_paths` | files of every task: the latest `<basename>-<version>.jar` of each basename in the folder, and the listed files |
 | `cluster_mode`, `sidecar_command`, `discovery_timeout` | `FLYT_JOB` (`minicluster`, empty and 300 when absent); the mode decides the tasks of the operation |
-| `job_yt_proxy` | `FLYT_YT_PROXY` in `application` mode: an HTTP proxy address the jobs can reach. A launcher that talks to YT through such a proxy may pass its own when the field is absent |
+| `job_yt_proxy` | `FLYT_YT_PROXY`: an HTTP proxy address the jobs can reach. A launcher that talks to YT through such a proxy may pass its own when the field is absent |
 | `max_failed_job_count` | the operation's limit; flyt's default is 10, or `max(10, 5 * flyt.taskmanager.replicas)` in `application` mode |
 | `extra_environment`, `network_project` | passed to every task as they are |
 
@@ -53,7 +53,7 @@ The service field `version` (1 today) is there for incompatible changes of the d
 | `FLYT_FLINK_CONF` | optional JSON of Flink options that go over `flink_options`, e.g. those of one query; nested or flat keys |
 | `FLYT_SQUASHFS_LAYERS` | the layers that travel as files, see above |
 | `FLYT_PYTHON_VERSION` | `runtime_python_version`, when set; read with `pre_built_layer_paths`: the jobs run `/usr/bin/python<version>` unless `extra_environment` sets `PYTHON_BIN` |
-| `FLYT_YT_PROXY` | `application` mode: the YT HTTP proxy as the jobs reach it, for JobManager discovery |
+| `FLYT_YT_PROXY` | the YT HTTP proxy as the jobs reach it. `application` mode needs it for JobManager discovery; in both modes the job puts the address of the Flink Web UI into the operation's description (`runtime_parameters/annotations/description`, key `Flink Web UI`) when it is set |
 | `YT_ALLOW_HTTP_REQUESTS_TO_YT_FROM_JOB` | `1` |
 
 ### The job

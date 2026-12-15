@@ -26,6 +26,8 @@ REST_TIMEOUT_S = 5
 TCP_PROBE_TIMEOUT_S = 3
 DEFAULT_RPC_PORT = 6123
 YT_UNKNOWN_PARAMETER_CODE = 1
+# The key of the operation's description that holds the address of the Flink Web UI.
+WEB_UI_KEY = "Flink Web UI"
 
 
 def _log(msg):
@@ -331,6 +333,20 @@ def cmd_wait_job_completed(args):
     return 0
 
 
+def cmd_publish_web_ui(args):
+    """Put the address of the Flink Web UI into the operation's description, where the YT UI shows it."""
+    # the YT UI renders a string with this tag as a link
+    url = {"$attributes": {"_type_tag": "url"}, "$value": args.url}
+    parameters = {"annotations": {"description": {WEB_UI_KEY: url}}}
+    try:
+        yt_request(
+            "update_operation_parameters", {}, body={"operation_id": args.operation_id, "parameters": parameters}
+        )
+    except Exception as e:  # noqa: BLE001 - the job runs without the link as well
+        _log("could not put the Flink Web UI address into the operation: %s" % e)
+    return 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="flyt_job_helper")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -348,6 +364,11 @@ def build_parser():
     s.add_argument("--job-id", required=True)
     s.add_argument("--poll-interval", type=float, default=POLL_INTERVAL_MAX_S)
     s.set_defaults(func=cmd_wait_job_completed)
+
+    s = sub.add_parser("publish-web-ui")
+    s.add_argument("--operation-id", required=True)
+    s.add_argument("--url", required=True)
+    s.set_defaults(func=cmd_publish_web_ui)
     return p
 
 
