@@ -1,92 +1,64 @@
-"""Tests for synchronous Flink UI discovery helpers."""
+"""The Flink Web UI address that `flyt run` reads from the description of the operation."""
 
+import threading
+import urllib.parse
 from unittest.mock import MagicMock, patch
 
-from ytsaurus_flyt.flink_conf import FLINK_REST_PORT
-from ytsaurus_flyt.ui_tracker import (
-    find_ui_url_for_operation,
-    wait_ui_url_for_operation,
-)
+from yt.yson import to_yson_type
+
+from ytsaurus_flyt import ui_tracker
+from ytsaurus_flyt.ui_tracker import web_ui_url
 
 
-def _yt_with_job(ipv6: str = "2a02:6b8::1") -> MagicMock:
+def _operation(url=None):
+    description = {"Flink Web UI": url} if url else {}
+    return {"runtime_parameters": {"annotations": {"description": description}}}
+
+
+def test_web_ui_url_is_read_from_the_description_of_the_operation() -> None:
     yt = MagicMock()
-    yt.list_jobs.return_value = {"jobs": [{"id": "j1", "state": "running"}]}
-    yt.get_job.return_value = {"exec_attributes": {"ip_addresses": [ipv6]}}
-    return yt
+    # as the job writes it: a string with the link tag of the YT UI
+    tagged = to_yson_type("http://[2a02:6b8::1]:27050", attributes={"_type_tag": "url"})
+    yt.get_operation.return_value = _operation(tagged)
+    url = web_ui_url(yt, "op-1")
+    assert url == "http://[2a02:6b8::1]:27050" and type(url) is str
+    # urllib caches by the string: one with attributes cannot be hashed
+    assert urllib.parse.urlsplit(url).port == 27050
+    yt.get_operation.assert_called_once_with("op-1", attributes=["runtime_parameters"])
+    # the job has not put it yet, the operation has no annotations, or YT does not answer
+    for answer in (_operation(), {"runtime_parameters": {}}, {}):
+        yt.get_operation.return_value = answer
+        assert web_ui_url(yt, "op-1") is None
+    yt.get_operation.side_effect = RuntimeError("proxy unavailable")
+    assert web_ui_url(yt, "op-1") is None
 
 
-def test_find_ui_url_returns_none_without_jobs() -> None:
-    yt = MagicMock()
-    yt.list_jobs.return_value = {"jobs": []}
-    assert find_ui_url_for_operation(yt, "op-1") is None
+def test_watcher_announces_the_address_and_opens_it_only_when_reachable() -> None:
+    urls = iter([None, "http://h1:27050", "http://h1:27050", "http://h2:27050"])
+    stop = threading.Event()
 
+    def next_url(_client, _op_id):
+        url = next(urls, None)
+        if url is None and announced:
+            stop.set()
+        return url
 
-def test_find_ui_url_probes_port() -> None:
-    yt = _yt_with_job()
-    with patch("ytsaurus_flyt.ui_tracker._probe_tcp", return_value=True) as probe:
-        url = find_ui_url_for_operation(yt, "op-1")
-    assert url == f"http://[2a02:6b8::1]:{FLINK_REST_PORT}"
-    probe.assert_called_once_with("2a02:6b8::1", FLINK_REST_PORT)
+    announced = []
+    with (
+        patch.object(ui_tracker, "web_ui_url", next_url),
+        patch.object(ui_tracker, "_POLL_S", 0),
+        patch.object(ui_tracker, "_announce_ui_url", lambda url, open_in_browser: announced.append(url)),
+        patch.object(stop, "wait", lambda _t: stop.is_set()),
+    ):
+        ui_tracker._watch_loop(MagicMock(), "op-1", stop, True)
+    # the address of a restarted job is logged, not announced again
+    assert announced == ["http://h1:27050"]
 
-
-def test_find_ui_url_none_when_port_closed() -> None:
-    yt = _yt_with_job()
-    with patch("ytsaurus_flyt.ui_tracker._probe_tcp", return_value=False):
-        assert find_ui_url_for_operation(yt, "op-1") is None
-
-
-def test_find_ui_url_no_probe() -> None:
-    yt = _yt_with_job()
-    url = find_ui_url_for_operation(yt, "op-1", probe=False)
-    assert url == f"http://[2a02:6b8::1]:{FLINK_REST_PORT}"
-
-
-def test_wait_ui_url_returns_when_up() -> None:
-    yt = _yt_with_job()
-    yt.get_operation_state.return_value = "running"
-    with patch("ytsaurus_flyt.ui_tracker._probe_tcp", return_value=True):
-        url, state = wait_ui_url_for_operation(yt, "op-1")
-    assert url == f"http://[2a02:6b8::1]:{FLINK_REST_PORT}"
-    assert state == "running"
-
-
-def test_wait_ui_url_stops_on_terminal_state() -> None:
-    yt = MagicMock()
-    yt.list_jobs.return_value = {"jobs": []}
-    yt.get_operation_state.return_value = "failed"
-    url, state = wait_ui_url_for_operation(yt, "op-1")
-    assert url is None
-    assert state == "failed"
-
-
-def test_wait_ui_url_polls_until_up() -> None:
-    yt = _yt_with_job()
-    yt.get_operation_state.return_value = "running"
-    probes = iter([False, True])
-    with patch("ytsaurus_flyt.ui_tracker._probe_tcp", side_effect=lambda *_: next(probes)):
-        url, state = wait_ui_url_for_operation(yt, "op-1", poll_interval_s=0.01)
-    assert url == f"http://[2a02:6b8::1]:{FLINK_REST_PORT}"
-    assert state == "running"
-
-
-def test_find_ui_url_skips_taskmanager_jobs() -> None:
-    yt = MagicMock()
-    yt.list_jobs.return_value = {
-        "jobs": [
-            {"id": "tm1", "state": "running", "task_name": "taskmanager"},
-            {"id": "jm1", "state": "running", "task_name": "jobmanager"},
-        ]
-    }
-    yt.get_job.return_value = {"exec_attributes": {"ip_addresses": ["2a02:6b8::7"]}}
-    with patch("ytsaurus_flyt.ui_tracker._probe_tcp", return_value=True):
-        url = find_ui_url_for_operation(yt, "op-1")
-    assert url == f"http://[2a02:6b8::7]:{FLINK_REST_PORT}"
-    yt.get_job.assert_called_once_with("op-1", "jm1")
-
-
-def test_find_ui_url_returns_none_when_only_taskmanagers_run() -> None:
-    yt = MagicMock()
-    yt.list_jobs.return_value = {"jobs": [{"id": "tm1", "state": "running", "task_name": "taskmanager"}]}
-    assert find_ui_url_for_operation(yt, "op-1") is None
-    yt.get_job.assert_not_called()
+    with patch.object(ui_tracker.webbrowser, "open") as browser:
+        with patch.object(ui_tracker, "_reachable", return_value=False):
+            ui_tracker._announce_ui_url("http://10.0.0.1:27050", open_in_browser=True)
+        assert not browser.called
+        with patch.object(ui_tracker, "_reachable", return_value=True):
+            ui_tracker._announce_ui_url("http://[::1]:27050", open_in_browser=True)
+            ui_tracker._announce_ui_url("http://[::1]:27050", open_in_browser=False)
+        browser.assert_called_once_with("http://[::1]:27050")

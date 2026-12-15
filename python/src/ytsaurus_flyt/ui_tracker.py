@@ -6,11 +6,12 @@ import logging
 import re
 import socket
 import threading
+import urllib.parse
 import webbrowser
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import TYPE_CHECKING, Optional
 
-from ytsaurus_flyt.flink_conf import FLINK_REST_PORT
-from ytsaurus_flyt.jobshell_resolve import runs_driver
+from ytsaurus_flyt.run_scripts.application.flyt_job_helper import WEB_UI_KEY
+from ytsaurus_flyt.yt_client import make_yt_client
 
 if TYPE_CHECKING:
     from yt.wrapper import YtClient
@@ -18,11 +19,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _OP_ID_RE = re.compile(r"id=([0-9a-f-]{20,})", re.IGNORECASE)
-_JOB_POLL_S = 5
-_TCP_PROBE_S = 5
+_POLL_S = 5
 _TCP_TIMEOUT_S = 5
-_MONITOR_INTERVAL_S = 10
-_UI_FAIL_THRESHOLD = 3
 
 
 class _OpIdCapture(logging.Handler):
@@ -59,84 +57,26 @@ class _OpIdCapture(logging.Handler):
             self._event.set()
 
 
-def _list_running_jobs(client: "YtClient", op_id: str) -> Optional[List[dict]]:
+def web_ui_url(client: "YtClient", op_id: str) -> Optional[str]:
+    """The address of the Flink Web UI that the job has put into the description of its operation."""
     try:
-        resp = client.list_jobs(op_id, job_state="running")
+        operation = client.get_operation(op_id, attributes=["runtime_parameters"])
     except Exception as exc:
-        logger.debug("list_jobs(%s) failed: %s", op_id, exc)
+        logger.debug("get_operation(%s) failed: %s", op_id, exc)
         return None
-    jobs = resp.get("jobs") if isinstance(resp, dict) else resp
-    return list(jobs or [])
+    description = ((operation.get("runtime_parameters") or {}).get("annotations") or {}).get("description")
+    url = description.get(WEB_UI_KEY) if isinstance(description, dict) else None
+    # the value carries a YSON attribute (the link tag), and such a string cannot be hashed
+    return str(url) if url else None
 
 
-def _job_still_running(client: "YtClient", op_id: str, job_id: str) -> bool:
-    jobs = _list_running_jobs(client, op_id)
-    if jobs is None:
-        return True  # assume alive on transient error
-    return any((j.get("id") or j.get("job_id")) == job_id for j in jobs)
-
-
-def _find_job_with_ipv6(client: "YtClient", op_id: str) -> Optional[Tuple[str, List[str]]]:
-    for job in filter(runs_driver, _list_running_jobs(client, op_id) or []):
-        job_id = job.get("id") or job.get("job_id")
-        if not job_id:
-            continue
-        try:
-            full = client.get_job(op_id, job_id)
-        except Exception as exc:
-            logger.debug("get_job(%s, %s) failed: %s", op_id, job_id, exc)
-            continue
-        ips = ((full or {}).get("exec_attributes") or {}).get("ip_addresses") or []
-        ipv6s = [ip for ip in ips if ":" in ip]
-        if ipv6s:
-            return job_id, ipv6s
-    return None
-
-
-def _probe_tcp(host: str, port: int) -> bool:
+def _reachable(url: str) -> bool:
+    parsed = urllib.parse.urlsplit(url)
     try:
-        with socket.create_connection((host, port), timeout=_TCP_TIMEOUT_S):
+        with socket.create_connection((parsed.hostname, parsed.port), timeout=_TCP_TIMEOUT_S):
             return True
-    except OSError:
+    except (OSError, TypeError, ValueError):
         return False
-
-
-def _wait_port_open(
-    client: "YtClient",
-    op_id: str,
-    job_id: str,
-    ipv6s: List[str],
-    stop: threading.Event,
-) -> Optional[str]:
-    while not stop.is_set():
-        for host in ipv6s:
-            if _probe_tcp(host, FLINK_REST_PORT):
-                return host
-        if not _job_still_running(client, op_id, job_id):
-            return None
-        if stop.wait(_TCP_PROBE_S):
-            return None
-    return None
-
-
-def _monitor(
-    client: "YtClient",
-    op_id: str,
-    job_id: str,
-    host: str,
-    stop: threading.Event,
-) -> None:
-    fails = 0
-    while not stop.is_set():
-        if stop.wait(_MONITOR_INTERVAL_S):
-            return
-        if _probe_tcp(host, FLINK_REST_PORT):
-            fails = 0
-            continue
-        fails += 1
-        if fails >= _UI_FAIL_THRESHOLD or not _job_still_running(client, op_id, job_id):
-            logger.info("Flink UI lost for job %s", job_id)
-            return
 
 
 def _announce_ui_url(url: str, *, open_in_browser: bool) -> None:
@@ -144,7 +84,8 @@ def _announce_ui_url(url: str, *, open_in_browser: bool) -> None:
     logger.info("%s", bar)
     logger.info("  Flink Web UI: %s", url)
     logger.info("%s", bar)
-    if not open_in_browser:
+    # the address may be reachable inside the cluster only
+    if not open_in_browser or not _reachable(url):
         return
     try:
         opened = webbrowser.open(url)
@@ -162,79 +103,17 @@ def _watch_loop(
     open_in_browser: bool,
 ) -> None:
     logger.info("Waiting for Flink Web UI...")
-    first = True
+    announced: Optional[str] = None
     while not stop.is_set():
-        found = _find_job_with_ipv6(client, op_id)
-        if not found:
-            if stop.wait(_JOB_POLL_S):
-                return
-            continue
-
-        job_id, ipv6s = found
-        host = _wait_port_open(client, op_id, job_id, ipv6s, stop)
-        if not host:
-            continue
-
-        url = f"http://[{host}]:{FLINK_REST_PORT}"
-        if first:
-            _announce_ui_url(url, open_in_browser=open_in_browser)
-            first = False
-        else:
-            logger.info("Job restarted (%s). Flink Web UI: %s", job_id, url)
-
-        _monitor(client, op_id, job_id, host, stop)
-
-
-def find_ui_url_for_operation(client: "YtClient", op_id: str, *, probe: bool = True) -> Optional[str]:
-    """Synchronously resolve the Flink Web UI URL for a running operation, or ``None``.
-
-    Finds a running job with an IPv6 exec address; with ``probe`` (default) only
-    returns hosts where the Web UI port actually accepts connections.
-    """
-    found = _find_job_with_ipv6(client, op_id)
-    if not found:
-        return None
-    _, ipv6s = found
-    for host in ipv6s:
-        if not probe or _probe_tcp(host, FLINK_REST_PORT):
-            return f"http://[{host}]:{FLINK_REST_PORT}"
-    return None
-
-
-_TERMINAL_OP_STATES = frozenset({"aborted", "completed", "failed"})
-
-
-def _operation_state(client: "YtClient", op_id: str) -> str:
-    try:
-        return str(client.get_operation_state(op_id))
-    except Exception as exc:
-        logger.debug("get_operation_state(%s) failed: %s", op_id, exc)
-        return "unknown"
-
-
-def wait_ui_url_for_operation(
-    client: "YtClient",
-    op_id: str,
-    *,
-    poll_interval_s: float = _JOB_POLL_S,
-    stop: Optional[threading.Event] = None,
-) -> Tuple[Optional[str], str]:
-    """Block until the Flink Web UI is reachable or the operation reaches a terminal state.
-
-    Returns ``(url, operation_state)``; ``url`` is ``None`` when the operation
-    finished (or ``stop`` was set) before the UI came up.
-    """
-    stop = stop or threading.Event()
-    while not stop.is_set():
-        url = find_ui_url_for_operation(client, op_id)
-        if url:
-            return url, _operation_state(client, op_id)
-        state = _operation_state(client, op_id)
-        if state in _TERMINAL_OP_STATES:
-            return None, state
-        if stop.wait(poll_interval_s):
-            break
-    return None, _operation_state(client, op_id)
+        url = web_ui_url(client, op_id)
+        if url and url != announced:
+            if announced is None:
+                _announce_ui_url(url, open_in_browser=open_in_browser)
+            else:
+                logger.info("Job restarted. Flink Web UI: %s", url)
+            announced = url
+        if stop.wait(_POLL_S):
+            return
 
 
 def _thread_main(
@@ -247,18 +126,16 @@ def _thread_main(
     if not op_id:
         return
 
-    from yt.wrapper import YtClient  # noqa: PLC0415
-
-    _watch_loop(YtClient(proxy=proxy), op_id, stop, open_in_browser)
+    _watch_loop(make_yt_client(proxy), op_id, stop, open_in_browser)
 
 
 class FlinkUIWatcher:
     """Context manager: background thread that surfaces the Flink Web UI URL.
 
     Attaches to the Python logging system to capture the operation ID from the
-    yt-client 'Operation started' log line, then polls list_jobs/get_job for the
-    running job's IPv6, TCP-probes the Web UI port, and logs the URL when it comes up.
-    Handles job restarts. Optionally opens the URL in the default browser.
+    yt-client 'Operation started' log line, then reads the address the job puts into the
+    description of the operation and logs it, again when a restarted job changes it.
+    Optionally opens the URL in the default browser, when it is reachable from here.
 
     Not useful with ``sync=False`` (detach mode) since the process exits before
     the watcher can find the job — skip it in that case.

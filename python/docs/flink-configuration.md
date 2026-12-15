@@ -91,8 +91,8 @@ A value from any layer is ignored, with a warning unless it equals flyt's own:
 
 | Keys | flyt's value | Why |
 |---|---|---|
-| `rest.port`, `jobmanager.rpc.port`, `blob.server.port` | 27050, 27051, 27052 | TaskManagers and `flyt ui` find the JobManager there |
-| `rest.bind-address`, `jobmanager.bind-host`, `taskmanager.bind-host` | `0.0.0.0` | other YT jobs and `flyt ui` reach the processes on any of the job's addresses |
+| `rest.port`, `jobmanager.rpc.port`, `blob.server.port` | 27050, 27051, 27052 | TaskManagers find the JobManager there, and the Flink Web UI listens on `rest.port` |
+| `rest.bind-address`, `jobmanager.bind-host`, `taskmanager.bind-host` | `0.0.0.0` | other YT jobs and the user's browser reach the processes on any of the job's addresses |
 | `taskmanager.rpc.port`, `taskmanager.data.port` | `0` (random) | fixed ports collide when TaskManagers share an exec node |
 | `taskmanager.cpu.cores` | the TaskManager cpu | the container cpu: `flyt.taskmanager.cpu.cores` |
 | `rest.bind-port` | not set | the REST server binds on `rest.port` |

@@ -102,7 +102,6 @@ Conceptually, application mode is a standalone Flink cluster on Kubernetes in ap
 | `flyt profile add`, `import`, `select`, `update`, `remove`, `list`, `show` | Manage the local profiles |
 | `flyt validate` | Check the profile, the layers on the cluster and the local tools |
 | `flyt jobshell` | Interactive shell into a running job |
-| `flyt ui` | Print the Flink Web UI URL of a running flyt operation (`--wait`, `--open`) |
 
 Run `flyt <cmd> --help` for all flags.
 
@@ -117,7 +116,7 @@ With `--wheel` only, pass the script path as it appears inside the unpacked whee
 
 `-D KEY=VALUE` sets a Flink option for this run over the configured ones, in both modes; `--flink-conf FILE` replaces the configured Flink options (`base_flink_conf_path` and `flink_config_override` of the profile and the cluster environment) for this run ([docs/flink-configuration.md](docs/flink-configuration.md)).
 
-`-d` / `--detach` submits the operation, waits until it materializes, prints the tracking link and exits. Use `flyt ui --wait` afterwards to find the Flink Web UI. Add `--cache-wheel` to reuse the uploaded wheel across runs (needs `wheel_cache_prefix` in the profile).
+`-d` / `--detach` submits the operation, waits until it materializes, prints the tracking link and exits. The Flink Web UI is in the description of the operation on its page of the YT UI. Add `--cache-wheel` to reuse the uploaded wheel across runs (needs `wheel_cache_prefix` in the profile).
 
 ### Flink SQL scripts
 
