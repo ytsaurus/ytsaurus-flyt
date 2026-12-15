@@ -103,9 +103,8 @@ The runner reports its progress on the job's stderr, one `FLYT_SQL {json}` line 
 `truncated` of `query_result` says the result may be incomplete: the row limit was reached or a timeout cancelled
 the query.
 
-The last event is `script_finished` or `script_failed`. In application mode Flink's Python driver copies every
-line of the script's output into its log, so an event appears a second time behind a log prefix: read the lines
-that start with `FLYT_SQL`.
+The last event is `script_finished` or `script_failed`. Lines of the job's log come between the events: read the
+lines that start with `FLYT_SQL`.
 
 ## Layers
 
