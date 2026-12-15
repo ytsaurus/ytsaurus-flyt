@@ -53,7 +53,7 @@ Maven
 <dependency>
     <groupId>tech.ytsaurus.flyt.connectors.ytsaurus</groupId>
     <artifactId>flink-connector-ytsaurus</artifactId>
-    <version>2.0.1</version>
+    <version>2.0.0</version>
     <classifier>all</classifier>
 </dependency>
 ```
@@ -61,7 +61,7 @@ Maven
 Gradle
 
 ```kotlin
-implementation("tech.ytsaurus.flyt.connectors.ytsaurus:flink-connector-ytsaurus:2.0.1:all")
+implementation("tech.ytsaurus.flyt.connectors.ytsaurus:flink-connector-ytsaurus:2.0.0:all")
 ```
 
 ## Building from Source
@@ -956,7 +956,7 @@ Payloads are uncompressed. To read them back, configure the source with
 Read and write mode options are independent.
 
 For YSON payloads, the reader must accept the encoder's trailing semicolon.
-On the `1.x` line this requires `flink-yson` 1.1.1 or newer. The `2.0.1` build
+On the `1.x` line this requires `flink-yson` 1.1.1 or newer. The `2.0.0` build
 uses the same decoder as `1.1.0`.
 
 ### Partitioning

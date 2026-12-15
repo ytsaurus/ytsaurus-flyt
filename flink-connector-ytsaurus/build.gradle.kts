@@ -1,5 +1,5 @@
 group = "tech.ytsaurus.flyt.connectors.ytsaurus"
-version = "2.0.1"
+version = "2.0.0"
 
 plugins {
     id("com.peterabeles.gversion") version "1.10.3"
