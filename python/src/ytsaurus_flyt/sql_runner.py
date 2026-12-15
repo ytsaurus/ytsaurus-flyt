@@ -26,6 +26,7 @@ RUNTIME_MODE_KEY = "execution.runtime-mode"
 EXECUTION_TARGET_KEY = "execution.target"
 # `table` applies the changes of a query, `changelog` prints them: the result modes of Flink's SQL client.
 RESULT_MODE_KEY = "flyt.sql.result-mode"
+RESULT_MODES = ("table", "changelog")
 # How many changes of a query are fetched; --row-limit of the runner sets it over the job's configuration.
 RESULT_ROW_LIMIT_KEY = "flyt.sql.result-row-limit"
 # How long a streaming query may bring no change before the runner takes what it has; 0 waits forever.
@@ -179,19 +180,15 @@ def _row_kind(row: Any) -> str:
     return str(kind()) if kind is not None else "+I"
 
 
-def materialize(changes: Sequence[Tuple[str, List[Optional[str]]]]) -> List[List[Optional[str]]]:
-    """The rows that the changes of a query leave: -U and -D take a row equal to theirs back."""
-    # the changes may end between a -U and its +U: only those up to the last finished update count
-    finished = pending = 0
-    for index, (kind, _) in enumerate(changes, 1):
-        if kind == "-U":
-            pending += 1
-        elif kind == "+U" and pending:
-            pending -= 1
-        if not pending:
-            finished = index
+def materialize(changes: Sequence[Tuple[str, List[Optional[str]]]], cut: bool = False) -> List[List[Optional[str]]]:
+    """The rows that the changes of a query leave: -U and -D take a row equal to theirs back.
+
+    ``cut``: the changes may end between a -U and its +U, so a last -U does not count.
+    """
+    if cut and changes and changes[-1][0] == "-U":
+        changes = changes[:-1]
     counts: Dict[Tuple[Optional[str], ...], int] = {}
-    for kind, values in changes[:finished]:
+    for kind, values in changes:
         key = tuple(values)
         if kind in ("+I", "+U"):
             counts[key] = counts.get(key, 0) + 1
@@ -256,6 +253,26 @@ def parse_duration(value: str) -> float:
     return get_gateway().jvm.org.apache.flink.util.TimeUtils.parseDuration(value).toMillis() / 1000
 
 
+def parse_row_limit(value: str) -> int:
+    try:
+        limit = int(value)
+    except ValueError:
+        limit = -1
+    if limit < 0:
+        raise ValueError(f"{RESULT_ROW_LIMIT_KEY!r} is {value!r}: a number of rows, 0 or more, is expected")
+    return limit
+
+
+def check_result_option(key: str, value: str) -> None:
+    """Fails on a value of the runner's own option that a query could not use."""
+    if key == RESULT_MODE_KEY and value.strip().lower() not in RESULT_MODES:
+        raise ValueError(f"{key!r} is {value!r}: one of {', '.join(RESULT_MODES)} is expected")
+    if key == RESULT_ROW_LIMIT_KEY:
+        parse_row_limit(value)
+    if key in (RESULT_IDLE_TIMEOUT_KEY, RESULT_START_TIMEOUT_KEY):
+        parse_duration(value)
+
+
 def collect_rows(
     table_result: Any, limit: int, start_timeout: Optional[float] = None, idle_timeout: Optional[float] = None
 ) -> Tuple[List[Tuple[str, List[Any]]], bool]:
@@ -285,13 +302,31 @@ def collect_rows(
     reader = threading.Thread(target=read, name="flyt-sql-collect", daemon=True)
     reader.start()
     rows = []
+
+    def drain() -> bool:
+        """Takes what the reader has put since the timeout; true if the query ended by itself."""
+        reader.join(DEFAULT_RESULT_IDLE_TIMEOUT)
+        ended = False
+        while not changes.empty():
+            change = changes.get()
+            if change is None:
+                ended = True
+            elif not isinstance(change, BaseException):
+                rows.append(change)
+        return ended
+
     while True:
         try:
             change = changes.get(timeout=(idle_timeout if rows else start_timeout) or None)
         except queue.Empty:
-            table_result.get_job_client().cancel().result()
-            reader.join(DEFAULT_RESULT_IDLE_TIMEOUT)
-            return rows, True
+            try:
+                table_result.get_job_client().cancel().result()
+            except Exception:
+                # the query may have ended at the same moment: then there is nothing to cancel
+                if not drain():
+                    raise
+                return rows, len(rows) >= limit
+            return rows, not drain() or len(rows) >= limit
         if change is None:
             return rows, len(rows) >= limit
         if isinstance(change, BaseException):
@@ -374,6 +409,7 @@ class SqlScriptRunner:
         if value is None:
             self._reset([key])
         else:
+            check_result_option(key, value)
             self.t_env.get_config().set(key, value)
             self.set_keys.add(key)
 
@@ -393,17 +429,18 @@ class SqlScriptRunner:
 
     def _run_query(self, stmt: str) -> None:
         self.query_count += 1
+        # the options are read before the query starts: a bad value must not leave its job behind
+        mode = self.t_env.get_config().get(RESULT_MODE_KEY, "table").strip().lower()
+        check_result_option(RESULT_MODE_KEY, mode)
+        limit = self._result_row_limit()
+        start_timeout = self._result_timeout(RESULT_START_TIMEOUT_KEY, DEFAULT_RESULT_START_TIMEOUT)
+        idle_timeout = self._result_timeout(RESULT_IDLE_TIMEOUT_KEY, DEFAULT_RESULT_IDLE_TIMEOUT)
         result = self.t_env.execute_sql(stmt)
         columns = result.get_table_schema().get_field_names()
-        collected, truncated = collect_rows(
-            result,
-            self._result_row_limit(),
-            self._result_timeout(RESULT_START_TIMEOUT_KEY, DEFAULT_RESULT_START_TIMEOUT),
-            self._result_timeout(RESULT_IDLE_TIMEOUT_KEY, DEFAULT_RESULT_IDLE_TIMEOUT),
-        )
+        collected, truncated = collect_rows(result, limit, start_timeout, idle_timeout)
         changes = [(kind, [None if v is None else str(v) for v in row]) for kind, row in collected]
-        if self.t_env.get_config().get(RESULT_MODE_KEY, "table").strip().lower() == "table":
-            rows = materialize(changes)
+        if mode == "table":
+            rows = materialize(changes, cut=truncated)
         else:
             columns = ["op", *columns]
             rows = [[kind, *values] for kind, values in changes]
@@ -414,7 +451,7 @@ class SqlScriptRunner:
 
     def _result_row_limit(self) -> int:
         value = self.t_env.get_config().get(RESULT_ROW_LIMIT_KEY, "").strip()
-        return int(value) if value else DEFAULT_ROW_LIMIT
+        return parse_row_limit(value) if value else DEFAULT_ROW_LIMIT
 
     def _result_timeout(self, key: str, default: float) -> Optional[float]:
         if self.batch:

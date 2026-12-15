@@ -171,10 +171,73 @@ def test_materialize_applies_the_changes_of_a_query() -> None:
         ("-D", ["gone", "1"]),
     ]
     assert r.materialize(changes) == [["b", "1"], ["a", "2"], ["c", None]]
-    # cut between a -U and its +U: the changes after the last finished update do not count
-    cut = [("+I", ["a", "1"]), ("+I", ["b", "1"]), ("-U", ["a", "1"]), ("-U", ["b", "1"]), ("+U", ["b", "2"])]
-    assert r.materialize(cut) == [["a", "1"], ["b", "1"]]
-    assert r.materialize([*cut, ("+U", ["a", "2"]), ("-U", ["b", "2"])]) == [["b", "2"], ["a", "2"]]
+    # a filter over an aggregate passes a -U whose +U it drops, and a +U whose -U it dropped
+    having = [("+I", ["a", "1"]), ("-U", ["a", "1"]), ("+I", ["b", "1"]), ("+U", ["c", "2"])]
+    assert r.materialize(having) == [["b", "1"], ["c", "2"]]
+    # cut between a -U and its +U: the row stays as it was
+    cut = [("+I", ["a", "1"]), ("+I", ["b", "1"]), ("-U", ["a", "1"])]
+    assert r.materialize(cut, cut=True) == [["a", "1"], ["b", "1"]]
+    assert r.materialize(cut) == [["b", "1"]]
+
+
+def test_collect_rows_takes_a_query_that_ends_as_the_timeout_fires() -> None:
+    class Row(list):
+        def get_row_kind(self):
+            return "+I"
+
+    class Rows:
+        def __init__(self, cancel_fails):
+            self.cancel_fails = cancel_fails
+            self.release = threading.Event()
+
+        def collect(self):
+            def rows():
+                self.release.wait()
+                yield Row([1])
+
+            return contextlib.nullcontext(rows())
+
+        def get_job_client(self):
+            def result():
+                # the last row comes while the query is being cancelled
+                self.release.set()
+                if self.cancel_fails:
+                    raise RuntimeError("Job is already FINISHED")
+
+            return types.SimpleNamespace(cancel=lambda: types.SimpleNamespace(result=result))
+
+    assert r.collect_rows(Rows(cancel_fails=True), 10, start_timeout=0.2) == ([("+I", [1])], False)
+    assert r.collect_rows(Rows(cancel_fails=False), 10, start_timeout=0.2) == ([("+I", [1])], False)
+
+
+def test_runner_checks_its_options_before_a_query_starts(monkeypatch) -> None:
+    monkeypatch.setattr(r, "parse_duration", lambda value: float(value.split()[0]))
+
+    class Env:
+        def __init__(self, options=None):
+            self.options = dict(options or {})
+            self.executed = []
+
+        def get_config(self):
+            return types.SimpleNamespace(get=self.options.get, set=self.options.__setitem__)
+
+        def execute_sql(self, stmt):
+            self.executed.append(stmt)
+            raise AssertionError("the query must not start")
+
+    for stmt in (
+        "SET 'flyt.sql.result-row-limit' = 'abc'",
+        "SET 'flyt.sql.result-row-limit' = '-1'",
+        "SET 'flyt.sql.result-mode' = 'tableau'",
+        "SET 'flyt.sql.result-idle-timeout' = 'soon'",
+    ):
+        with pytest.raises(ValueError):
+            r.SqlScriptRunner(Env()).run([stmt])
+    # a value of the job's configuration is checked by the first query, before its job is submitted
+    env = Env({r.RESULT_ROW_LIMIT_KEY: "abc"})
+    with pytest.raises(ValueError, match="number of rows"):
+        r.SqlScriptRunner(env).run(["SELECT 1"])
+    assert not env.executed
 
 
 def test_query_result_mode(capsys) -> None:

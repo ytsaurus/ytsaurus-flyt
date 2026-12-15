@@ -22,7 +22,7 @@ The table is not the list of supported statements: it holds the kinds the runner
 |---|---|---|
 | `SET 'k' = 'v'` | Sets the option for the statements after it, see [Options](#options). A bare `SET` does nothing | Flink's SQL client and SQL Gateway implement `SET` and `RESET`, `execute_sql` does not |
 | `RESET 'k'`, `RESET` | The option, or every option the script has set, is the one of the job's Flink configuration again | |
-| `SELECT`, `WITH`, `VALUES`, a query in parentheses | Up to `flyt.sql.result-row-limit` rows (default 1000) are fetched and printed to the job's stderr, then the query is cancelled, see [Query results](#query-results) | The rows have to be fetched, and a streaming query never ends |
+| `SELECT`, `WITH`, `VALUES`, a query in parentheses | Up to `flyt.sql.result-row-limit` rows (default 1000) are fetched and reported as `row` [events](#progress), then the query is cancelled, see [Query results](#query-results) | The rows have to be fetched, and a streaming query never ends |
 | `SHOW`, `DESCRIBE`, `DESC`, `EXPLAIN`, `CALL` | The result is printed to the job's stderr | Their result is rows as well |
 
 Every other statement goes to Flink: `CREATE`, `DROP`, `ALTER`, `USE`, `LOAD`, `ADD JAR`, `TRUNCATE`, `INSERT`,
@@ -42,14 +42,20 @@ deleted (`-D`). `flyt.sql.result-mode` says what the runner prints, as the resul
 | `table`, the default | The rows left after the fetched changes are applied |
 | `changelog` | Every fetched change, its kind in the first column `op` |
 
+Any other value fails.
+
 `flyt.sql.result-row-limit` counts fetched changes in both modes, so `table` shows the result as of the moment the
-limit was reached; changes after the last finished update are left out, so no row is shown half-updated. A batch
-query returns inserts only.
+limit was reached. A result cut right after a `-U` leaves that change out, so the row is shown as it was and not
+half-updated. A batch query returns inserts only.
 
 A streaming query is cancelled once it brings no change for `flyt.sql.result-idle-timeout` (default `60 s`); before
 its first change the limit is `flyt.sql.result-start-timeout` (default `5 min`), since the cluster may still be
 starting. `0` waits forever. The result is what the query brought so far, marked as cut: a query over an endless
-source that goes silent after some rows ends this way. A batch query ends by itself and is not timed.
+source that goes silent after some rows ends this way. A batch query ends by itself and is not timed. The value is
+a Flink duration such as `30 s` or `5 min`; a number without a unit is milliseconds.
+
+A value of these options that the runner cannot use fails the script before a query's job is submitted: at its
+`SET`, or at the first query when it comes from a leading `SET` or from the job's Flink configuration.
 
 ## Jobs
 
@@ -93,6 +99,9 @@ The runner reports its progress on the job's stderr, one `FLYT_SQL {json}` line 
 | `statement_failed` | A statement failed | `index` (from 0, in the whole script), `kind` (`set`, `query`, `show`, `other`), `error` |
 | `script_finished` | Every statement ran and every job ended | `queries`, `jobs` (counts) |
 | `script_failed` | The script failed anywhere, a `statement_failed` may precede it | `error` |
+
+`truncated` of `query_result` says the result may be incomplete: the row limit was reached or a timeout cancelled
+the query.
 
 The last event is `script_finished` or `script_failed`. In application mode Flink's Python driver copies every
 line of the script's output into its log, so an event appears a second time behind a log prefix: read the lines
