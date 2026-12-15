@@ -90,7 +90,7 @@ the cluster environment). `execution.runtime-mode` is streaming by default.
 
 The runner reports its progress on the job's stderr, one `FLYT_SQL {json}` line per event:
 
-| `event` | When | Other keys |
+| `event` | When | Fields |
 |---|---|---|
 | `script_started` | The script is split and its leading `SET`s are read | `statements` (count), `mode` (`batch` or `streaming`), `settings` (keys of the leading `SET`s) |
 | `job_submitted` | A statement has submitted a job | `job_id` |
