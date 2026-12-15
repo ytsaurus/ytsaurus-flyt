@@ -43,7 +43,8 @@ deleted (`-D`). `flyt.sql.result-mode` says what the runner prints, as the resul
 | `changelog` | Every fetched change, its kind in the first column `op` |
 
 `flyt.sql.result-row-limit` counts fetched changes in both modes, so `table` shows the result as of the moment the
-limit was reached; a row whose update was cut in half stays as it was. A batch query returns inserts only.
+limit was reached; changes after the last finished update are left out, so no row is shown half-updated. A batch
+query returns inserts only.
 
 A streaming query is cancelled once it brings no change for `flyt.sql.result-idle-timeout` (default `60 s`); before
 its first change the limit is `flyt.sql.result-start-timeout` (default `5 min`), since the cluster may still be

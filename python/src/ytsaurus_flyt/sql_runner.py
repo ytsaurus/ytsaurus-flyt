@@ -181,25 +181,24 @@ def _row_kind(row: Any) -> str:
 
 def materialize(changes: Sequence[Tuple[str, List[Optional[str]]]]) -> List[List[Optional[str]]]:
     """The rows that the changes of a query leave: -U and -D take a row equal to theirs back."""
+    # the changes may end between a -U and its +U: only those up to the last finished update count
+    finished = pending = 0
+    for index, (kind, _) in enumerate(changes, 1):
+        if kind == "-U":
+            pending += 1
+        elif kind == "+U" and pending:
+            pending -= 1
+        if not pending:
+            finished = index
     counts: Dict[Tuple[Optional[str], ...], int] = {}
-    # rows taken back by a -U whose +U has not come: the changes may end between the two
-    updated: List[Tuple[Optional[str], ...]] = []
-    for kind, values in changes:
+    for kind, values in changes[:finished]:
         key = tuple(values)
         if kind in ("+I", "+U"):
             counts[key] = counts.get(key, 0) + 1
-            if kind == "+U" and updated:
-                # updates of several rows interleave: the old row is the one closest to the new
-                updated.remove(max(updated, key=lambda old: sum(x == y for x, y in zip(old, key))))
-            continue
-        if kind == "-U":
-            updated.append(key)
-        if counts.get(key, 0) > 1:
+        elif counts.get(key, 0) > 1:
             counts[key] -= 1
         else:
             counts.pop(key, None)
-    for key in updated:
-        counts[key] = counts.get(key, 0) + 1
     return [list(key) for key, count in counts.items() for _ in range(count)]
 
 

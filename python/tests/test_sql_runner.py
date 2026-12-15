@@ -171,9 +171,10 @@ def test_materialize_applies_the_changes_of_a_query() -> None:
         ("-D", ["gone", "1"]),
     ]
     assert r.materialize(changes) == [["b", "1"], ["a", "2"], ["c", None]]
-    # cut between a -U and its +U: the row stays as it was, whatever other updates came in between
+    # cut between a -U and its +U: the changes after the last finished update do not count
     cut = [("+I", ["a", "1"]), ("+I", ["b", "1"]), ("-U", ["a", "1"]), ("-U", ["b", "1"]), ("+U", ["b", "2"])]
-    assert r.materialize(cut) == [["b", "2"], ["a", "1"]]
+    assert r.materialize(cut) == [["a", "1"], ["b", "1"]]
+    assert r.materialize([*cut, ("+U", ["a", "2"]), ("-U", ["b", "2"])]) == [["b", "2"], ["a", "2"]]
 
 
 def test_query_result_mode(capsys) -> None:
