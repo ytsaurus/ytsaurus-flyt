@@ -159,6 +159,10 @@ if kubectl get svc "$HTTP_SVC" -n "$KUBE_NAMESPACE" >/dev/null 2>&1; then
     && echo "    OK: $HTTP_SVC" || echo "    WARN: patch failed (ignore if Service is managed differently)." >&2
 fi
 
+echo "==> Enabling job_fails_tolerance in the controller agents' config..."
+kind_enable_job_fails_tolerance "$KUBE_NAMESPACE" \
+  && echo "    OK" || echo "    WARN: not set; a failed script will be re-run until max_failed_job_count." >&2
+
 echo "==> Done."
 
 if [[ "${FLYT_KIND_AUTO_FORWARD:-0}" != "1" ]]; then

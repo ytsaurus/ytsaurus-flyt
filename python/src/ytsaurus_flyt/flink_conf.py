@@ -164,6 +164,9 @@ def common_defaults() -> Dict[str, str]:
         # Without checkpointing Flink defaults to no restarts: a failure would end the script and turn
         # into a YT job restart (a full gang restart in application mode) instead of a Flink job restart.
         "restart-strategy.type": "exponential-delay",
+        # A job that fails right after every restart ends in FAILED after about 25 minutes; the count
+        # starts over once the job has run for restart-strategy.exponential-delay.reset-backoff-threshold.
+        "restart-strategy.exponential-delay.attempts-before-reset-backoff": "30",
         # Task-thread OOMs kill the JVM (Flink option); ExitOnOutOfMemoryError covers every other thread.
         # Either way YT restarts the job and Flink recovers instead of hanging.
         "taskmanager.jvm-exit-on-oom": "true",
