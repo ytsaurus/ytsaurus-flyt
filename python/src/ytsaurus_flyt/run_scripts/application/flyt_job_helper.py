@@ -168,6 +168,12 @@ def list_running_jobmanagers(operation_id, incarnation, use_server_filter=True):
     return jobs, False
 
 
+def jobmanager_completed(operation_id):
+    """Whether the ``jobmanager`` job of the operation has completed: the driver exited 0, nothing is left to run."""
+    params = {"operation_id": operation_id, "task_name": JOBMANAGER_TASK, "state": "completed"}
+    return bool(yt_request("list_jobs", params).get("jobs"))
+
+
 JOB_ID_FLINK_KEY = "flyt.yt.job-id"
 
 
@@ -287,12 +293,18 @@ def cmd_wait_jobmanager(args):
             found, state["server_filter"] = resolve_jobmanager(
                 args.operation_id, args.incarnation or "", args.rest_port, state["server_filter"]
             )
+            if found is None and jobmanager_completed(args.operation_id):
+                return ()
             return found
         except Exception as e:  # noqa: BLE001 - keep polling through transient proxy errors
             _log("discovery attempt failed (will retry): %s" % e)
             return None
 
     found = _retry(attempt, args.timeout, args.poll_interval)
+    if found == ():
+        # A TaskManager that starts after the pipeline has finished: no endpoint on stdout, the job exits 0.
+        _log("the JobManager job of operation %s has completed" % args.operation_id)
+        return 0
     if found is None:
         _log("no JobManager discovered for operation %s within %ss" % (args.operation_id, args.timeout))
         return 1
