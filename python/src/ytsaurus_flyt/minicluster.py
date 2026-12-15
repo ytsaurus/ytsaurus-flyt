@@ -15,7 +15,7 @@ from ytsaurus_flyt.flink_conf import (
     common_defaults,
     taskmanager_memory_defaults,
 )
-from ytsaurus_flyt.sizing import WorkerSize, resolve_taskmanager_size
+from ytsaurus_flyt.sizing import WorkerSize, resolve_taskmanager_size, taskmanager_cpu_is_set
 
 
 def minicluster_flink_config(size: WorkerSize, user: Mapping[str, str]) -> Dict[str, str]:
@@ -23,8 +23,8 @@ def minicluster_flink_config(size: WorkerSize, user: Mapping[str, str]) -> Dict[
     :func:`~ytsaurus_flyt.application.application_flink_config`. The job is one TaskManager of
     ``taskmanager.memory.process.size``; the run script adds the JVM flags Flink derives for it."""
     props = common_defaults()
-    # Every cpu of the job, like every slot of an application cluster (and like PyFlink's local default).
-    props[DEFAULT_PARALLELISM_KEY] = str(size.cpu)
+    # Every cpu of a job the user sized, like every slot of an application cluster; 1 otherwise.
+    props[DEFAULT_PARALLELISM_KEY] = str(size.cpu if taskmanager_cpu_is_set(user) else 1)
     taskmanager_memory_defaults(props, user, size.memory)
     jvm_opts = [f"-XX:ActiveProcessorCount={size.cpu}", JVM_EXIT_ON_OOM_OPT, *JVM_COMMON_OPTS]
     apply_user_and_owned(props, user, {JVM_DEFAULT_OPTS_KEYS[0]: " ".join(jvm_opts)})

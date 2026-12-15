@@ -30,7 +30,7 @@ flink_config_override:
 
 ## Capacity
 
-Every TaskManager is sized like the MiniCluster job ([Sizing](flink-configuration.md#sizing)). A standalone Flink cluster cannot ask YT for more TaskManagers, so the capacity is fixed at submit time: `flyt.taskmanager.replicas * slots`. `parallelism.default` is all of it unless the Flink configuration sets a smaller one. The capacity must cover the highest operator parallelism of the pipeline, including explicit `set_parallelism` calls: an operator that needs more slots waits for them and fails after `slot.request.timeout` (5 minutes by default).
+Every TaskManager is sized like the MiniCluster job ([Sizing](flink-configuration.md#sizing)). A standalone Flink cluster cannot ask YT for more TaskManagers, so the capacity is fixed at submit time: `flyt.taskmanager.replicas * slots`. `parallelism.default` is all of it once you set a size of the cluster, and 1 with no size set ([Resources](flink-configuration.md#resources)); the Flink configuration may set a smaller one. The capacity must cover the highest operator parallelism of the pipeline, including explicit `set_parallelism` calls: an operator that needs more slots waits for them and fails after `slot.request.timeout` (5 minutes by default).
 
 ## Memory
 

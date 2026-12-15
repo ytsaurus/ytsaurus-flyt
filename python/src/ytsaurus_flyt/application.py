@@ -35,7 +35,7 @@ from ytsaurus_flyt.models import (
     DEFAULT_JOBMANAGER_PROCESS_MEMORY,
     MIB,
 )
-from ytsaurus_flyt.sizing import WorkerSize, resolve_taskmanager_size
+from ytsaurus_flyt.sizing import WorkerSize, resolve_taskmanager_size, taskmanager_cpu_is_set
 
 
 @dataclass(frozen=True)
@@ -62,7 +62,8 @@ class ApplicationResources:
 def resolve_application_resources(user: Optional[Mapping[str, str]] = None) -> ApplicationResources:
     """Every TaskManager is sized by :func:`resolve_taskmanager_size`, with one slot per cpu; the JobManager
     gets flyt's defaults (cpu from ``flyt.jobmanager.cpu.cores``). The user's Flink options
-    (:func:`~ytsaurus_flyt.flink_conf.user_flink_config`) override slots, JVM sizes and the default parallelism."""
+    (:func:`~ytsaurus_flyt.flink_conf.user_flink_config`) override slots, JVM sizes and the default parallelism, which is every
+    slot of a cluster the user sized (cpu, slots or replicas) and 1 otherwise."""
     user = user or {}
     taskmanager_size = resolve_taskmanager_size(user)
     slots = int_option(user, TASK_SLOTS_KEY) or taskmanager_size.cpu
@@ -71,7 +72,8 @@ def resolve_application_resources(user: Optional[Mapping[str, str]] = None) -> A
     )
     taskmanager_count = int_option(user, FLYT_TM_REPLICAS_KEY) or 1
     capacity = taskmanager_count * slots
-    default_parallelism = int_option(user, DEFAULT_PARALLELISM_KEY) or capacity
+    sized = taskmanager_cpu_is_set(user) or FLYT_TM_REPLICAS_KEY in user
+    default_parallelism = int_option(user, DEFAULT_PARALLELISM_KEY) or (capacity if sized else 1)
     if default_parallelism > capacity:
         # A standalone cluster cannot grow: the job would wait for slots and fail after slot.request.timeout.
         raise FlinkConfigError(

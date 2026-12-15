@@ -65,7 +65,7 @@ Overridable. The memory keys apply where Flink's memory model lays out a TaskMan
 | `flyt.taskmanager.cpu.cores` | `taskmanager.numberOfTaskSlots` when set, else 2 | cpu of every TaskManager YT job and of the MiniCluster job |
 | `flyt.jobmanager.cpu.cores` | 2 | cpu of the JobManager YT job in `application` |
 | `taskmanager.numberOfTaskSlots` | one per TaskManager cpu in `application`; not set in `minicluster` | task slots of a TaskManager; without it Flink gives the MiniCluster as many slots as the job graph's max parallelism |
-| `parallelism.default` | `minicluster`: the TaskManager cpu, `flyt.taskmanager.cpu.cores`; `application`: every slot of the cluster, `flyt.taskmanager.replicas * slots` | parallelism of operators that set none |
+| `parallelism.default` | 1 until you size the cluster. Once `flyt.taskmanager.cpu.cores`, `taskmanager.numberOfTaskSlots` or (in `application`) `flyt.taskmanager.replicas` is set, even to its default: the TaskManager cpu in `minicluster`, every slot of the cluster (`flyt.taskmanager.replicas * slots`) in `application` | parallelism of operators that set none. Above 1 the rows of a query are spread over parallel tasks and may reach a sink in another order |
 | `taskmanager.memory.process.size` | `4g` | a TaskManager's Flink JVM, and its YT container |
 | `taskmanager.memory.task.off-heap.size` | 1/8 of `process.size` | direct memory of the tasks: netty of the YTsaurus connectors, gRPC of Python UDFs |
 | `taskmanager.memory.managed.fraction` | `0.1` (Flink: 0.4) | share of Flink memory managed by Flink; with state on the heap, only the Python UDF workers' budget |

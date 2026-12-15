@@ -62,7 +62,8 @@ def test_minicluster_is_one_taskmanager_with_flyt_memory_defaults():
         "-XX:ActiveProcessorCount=2 -XX:+ExitOnOutOfMemoryError -Djava.net.preferIPv6Addresses=true"
         " -Dfile.encoding=UTF-8 -Dio.netty.tryReflectionSetAccessible=true"
     )  # the run script prepends the JVM flags Flink derives
-    assert props["parallelism.default"] == props["taskmanager.cpu.cores"] == "2"
+    assert props["taskmanager.cpu.cores"] == "2"
+    assert props["parallelism.default"] == "1"  # every cpu only of a job the user sized
     # the MiniCluster picks its slots from the job graph
     assert "taskmanager.numberOfTaskSlots" not in props
     assert not [k for k in props if k.startswith("jobmanager.memory.")]
@@ -72,6 +73,8 @@ def test_minicluster_is_one_taskmanager_with_flyt_memory_defaults():
     assert props["taskmanager.memory.managed.fraction"] == "0.1"
     assert props["taskmanager.memory.jvm-overhead.min"] == "512m"
     assert props["parallelism.default"] == props["taskmanager.cpu.cores"] == "3"
+    assert _mini_props({"flyt.taskmanager.cpu.cores": "2"})["parallelism.default"] == "2"
+    assert _mini_props({"parallelism.default": "4"})["parallelism.default"] == "4"
 
 
 def test_both_modes_share_ports_and_restarts():

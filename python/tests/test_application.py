@@ -47,6 +47,16 @@ def test_taskmanager_cpu_defaults_to_the_slots():
     assert (res.taskmanager_size.cpu, res.slots) == (2, 4)
 
 
+def test_default_parallelism_is_one_until_the_cluster_is_sized():
+    assert resolve_application_resources({}).default_parallelism == 1
+    assert resolve_application_resources({"taskmanager.memory.process.size": "8g"}).default_parallelism == 1
+    # a size of the cluster, even its default, brings every slot back
+    assert resolve_application_resources({_TM_CPU: "2"}).default_parallelism == 2
+    assert resolve_application_resources({"taskmanager.numberOfTaskSlots": "3"}).default_parallelism == 3
+    assert resolve_application_resources({_REPLICAS: "4"}).default_parallelism == 8
+    assert resolve_application_resources({"parallelism.default": "2"}).default_parallelism == 2
+
+
 def test_application_cluster_bundles_resources_and_config():
     cluster = application_cluster({_REPLICAS: "2", "taskmanager.memory.process.size": "8g"})
     assert cluster.resources.slots == 2
