@@ -10,6 +10,7 @@ import org.apache.flink.configuration.ConfigOptions;
 import org.apache.flink.formats.common.TimestampFormat;
 import org.apache.flink.table.types.logical.LogicalTypeRoot;
 import tech.ytsaurus.client.request.Atomicity;
+import tech.ytsaurus.flyt.connectors.ytsaurus.common.credentials.extractor.EnvCredentialsProvider;
 import tech.ytsaurus.flyt.connectors.ytsaurus.common.partition.PartitionScale;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.cluster.FirstAvailableClusterPickStrategy;
 import tech.ytsaurus.flyt.connectors.ytsaurus.producer.MountMode;
@@ -60,7 +61,7 @@ public class YtConnectorOptions {
 
     public static final ConfigOption<String> CREDENTIALS_SOURCE = ConfigOptions.key("credentials-source")
             .stringType()
-            .noDefaultValue()
+            .defaultValue(EnvCredentialsProvider.IDENTIFIER)
             .withDeprecatedKeys("credentialsSource");
 
     public static final ConfigOption<String> YT_USERNAME_OPTION = ConfigOptions.key("username")
