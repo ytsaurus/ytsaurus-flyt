@@ -242,13 +242,13 @@ public class YTsaurusDynamicTableFactory implements DynamicTableSinkFactory, Dyn
 
     @Override
     public Set<ConfigOption<?>> requiredOptions() {
-        return Set.of(YSON_SCHEMA,
-                CREDENTIALS_SOURCE);
+        return Set.of(YSON_SCHEMA);
     }
 
     @Override
     public Set<ConfigOption<?>> optionalOptions() {
         return Set.of(
+                CREDENTIALS_SOURCE,
                 FactoryUtil.FORMAT,
                 PROXY,
                 PARTITION_KEY,
