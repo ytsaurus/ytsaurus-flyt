@@ -36,7 +36,7 @@ class _FakeYt:
         if command == "list_jobs":
             if "operation_incarnation" in params and self.reject:
                 raise RuntimeError("unknown parameter")  # replaced by YtError in the test
-            return {"jobs": self.jobs}
+            return {"jobs": self.jobs if params["state"] == "running" else []}
         if command == "get_job":
             job = {"exec_attributes": {"ip_addresses": self.addresses.get(params["job_id"], [])}}
             if self.node_address:
@@ -127,13 +127,24 @@ def test_wait_jobmanager_keeps_polling_without_running_jobmanager(helper, monkey
 
     def scripted(command, params, body=None, method=None):
         if command == "list_jobs":
-            return {"jobs": next(answers)}
+            return {"jobs": next(answers) if params["state"] == "running" else []}
         return original(command, params, body, method)
 
     _install(helper, monkeypatch, scripted, configs={"2a02::fb": _JM_CONFIG})
     rc = helper.main(["wait-jobmanager", "--operation-id", "op-1", "--rest-port", "27050", "--timeout", "60"])
     assert rc == 0
     assert capsys.readouterr().out.strip() == "jm1 2a02::fb 27051"
+
+
+def test_wait_jobmanager_prints_nothing_once_the_jobmanager_job_has_completed(helper, monkeypatch, capsys):
+    def scripted(command, params, body=None, method=None):
+        assert command == "list_jobs" and params["task_name"] == "jobmanager"
+        return {"jobs": [{"id": "jm1"}] if params["state"] == "completed" else []}
+
+    _install(helper, monkeypatch, scripted)
+    rc = helper.main(["wait-jobmanager", "--operation-id", "op-1", "--rest-port", "27050", "--timeout", "60"])
+    assert rc == 0
+    assert capsys.readouterr().out == ""
 
 
 def test_wait_jobmanager_falls_back_to_node_address_without_per_job_ips(helper, monkeypatch, capsys):

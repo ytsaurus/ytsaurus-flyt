@@ -374,6 +374,8 @@ def test_application_taskmanager_exits_zero_once_the_jobmanager_job_completed():
     assert 'wait-job-completed --operation-id "$YT_OPERATION_ID" --job-id "$JM_JOB_ID"' in tm_cmd
     assert 'kill -TERM "$TM_PID"' in tm_cmd
     assert tm_cmd.index('if [ -f "$_FLYT_JM_DONE" ]; then') < tm_cmd.rindex('exit "$EXIT_CODE"')
+    # a TaskManager that starts after the JobManager job has completed gets no endpoint and exits 0
+    assert tm_cmd.index('if [ -z "$JM_ENDPOINT" ]; then\n') < tm_cmd.index("read -r JM_JOB_ID")
 
 
 def test_jobmanager_announces_the_web_ui_like_the_minicluster_job():

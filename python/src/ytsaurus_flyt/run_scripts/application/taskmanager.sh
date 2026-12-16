@@ -1,9 +1,13 @@
 echo "START FLINK TASKMANAGER (application mode)" 1>&2
 
 # Block until the running JobManager job of this incarnation advertises its RPC endpoint.
-# Prints "<job_id> <host> <port>"; a timeout fails this job (YT restarts it, counted in max_failed_job_count).
+# Prints "<job_id> <host> <port>", or nothing once that job has completed; a timeout fails this job (YT restarts it, counted in max_failed_job_count).
 JM_ENDPOINT=$("${{FLYT_HELPER[@]}}" wait-jobmanager --operation-id "$YT_OPERATION_ID" \
     --incarnation "${{YT_OPERATION_INCARNATION:-}}" --rest-port {rest_port} --timeout {discovery_timeout})
+if [ -z "$JM_ENDPOINT" ]; then
+    # The JobManager job completed before this TaskManager found it: the pipeline has finished.
+    exit 0
+fi
 read -r JM_JOB_ID JM_HOST JM_RPC_PORT <<< "$JM_ENDPOINT"
 echo "JobManager job $JM_JOB_ID discovered at $JM_HOST:$JM_RPC_PORT" 1>&2
 
