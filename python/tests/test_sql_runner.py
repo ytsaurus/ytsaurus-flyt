@@ -123,6 +123,10 @@ def test_collect_rows_stops_at_the_limit_without_reading_further() -> None:
     assert closed == [True, True]
 
 
+def _status(name):
+    return types.SimpleNamespace(result=lambda: types.SimpleNamespace(name=name))
+
+
 def test_collect_rows_cancels_a_query_that_brings_no_change() -> None:
     cancelled = threading.Event()
 
@@ -142,7 +146,7 @@ def test_collect_rows_cancels_a_query_that_brings_no_change() -> None:
 
         def get_job_client(self):
             done = types.SimpleNamespace(result=cancelled.set)
-            return types.SimpleNamespace(cancel=lambda: done)
+            return types.SimpleNamespace(cancel=lambda: done, get_job_status=lambda: _status("RUNNING"))
 
     two = ([("+I", [1]), ("+I", [2])], True)
     assert r.collect_rows(Result([[1], [2]], blocks=True), 10, start_timeout=5, idle_timeout=0.2) == two
@@ -178,6 +182,9 @@ def test_materialize_applies_the_changes_of_a_query() -> None:
     cut = [("+I", ["a", "1"]), ("+I", ["b", "1"]), ("-U", ["a", "1"])]
     assert r.materialize(cut, cut=True) == [["a", "1"], ["b", "1"]]
     assert r.materialize(cut) == [["b", "1"]]
+    # equal rows stay where they came: the order of a batch ORDER BY is kept
+    ordered = [("+I", ["a"]), ("+I", ["b"]), ("+I", ["a"]), ("+I", ["c"]), ("-D", ["a"])]
+    assert r.materialize(ordered) == [["a"], ["b"], ["c"]]
 
 
 def test_collect_rows_takes_a_query_that_ends_as_the_timeout_fires() -> None:
@@ -204,10 +211,44 @@ def test_collect_rows_takes_a_query_that_ends_as_the_timeout_fires() -> None:
                 if self.cancel_fails:
                     raise RuntimeError("Job is already FINISHED")
 
-            return types.SimpleNamespace(cancel=lambda: types.SimpleNamespace(result=result))
+            return types.SimpleNamespace(
+                cancel=lambda: types.SimpleNamespace(result=result), get_job_status=lambda: _status("RUNNING")
+            )
 
     assert r.collect_rows(Rows(cancel_fails=True), 10, start_timeout=0.2) == ([("+I", [1])], False)
     assert r.collect_rows(Rows(cancel_fails=False), 10, start_timeout=0.2) == ([("+I", [1])], False)
+
+
+def test_collect_rows_waits_for_a_query_whose_job_is_restarting() -> None:
+    class Result:
+        def __init__(self):
+            self.statuses = ["RESTARTING", "RESTARTING", "FAILED"]
+            self.failed = threading.Event()
+
+        def collect(self):
+            def rows():
+                self.failed.wait()
+                raise RuntimeError("the source is gone")
+                yield
+
+            return contextlib.nullcontext(rows())
+
+        def get_job_client(self):
+            def status():
+                status = self.statuses.pop(0)
+                if status == "FAILED":
+                    self.failed.set()
+                return _status(status)
+
+            def cancel():
+                raise AssertionError("a restarting job must not be cancelled")
+
+            return types.SimpleNamespace(cancel=cancel, get_job_status=status)
+
+    result = Result()
+    with pytest.raises(RuntimeError, match="the source is gone"):
+        r.collect_rows(result, 10, start_timeout=0.1)
+    assert not result.statuses
 
 
 def test_runner_checks_its_options_before_a_query_starts(monkeypatch) -> None:

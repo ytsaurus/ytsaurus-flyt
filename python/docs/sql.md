@@ -49,9 +49,10 @@ limit was reached. A result cut right after a `-U` leaves that change out, so th
 half-updated. A batch query returns inserts only.
 
 A streaming query is cancelled once it brings no change for `flyt.sql.result-idle-timeout` (default `60 s`); before
-its first change the limit is `flyt.sql.result-start-timeout` (default `5 min`), since the cluster may still be
-starting. `0` waits forever. The result is what the query brought so far, marked as cut: a query over an endless
-source that goes silent after some rows ends this way. A batch query ends by itself and is not timed. The value is
+its first change the limit is `flyt.sql.result-start-timeout` (default `5 min`). `0` waits forever. The result is
+what the query brought so far, marked as cut: a query over an endless source that goes silent after some rows ends
+this way. Only a running job is cancelled: while it starts or restarts after a failure the runner waits, and a job
+that fails for good fails the statement with its error. A batch query ends by itself and is not timed. The value is
 a Flink duration such as `30 s` or `5 min`; a number without a unit is milliseconds.
 
 A value of these options that the runner cannot use fails the script before a query's job is submitted: at its

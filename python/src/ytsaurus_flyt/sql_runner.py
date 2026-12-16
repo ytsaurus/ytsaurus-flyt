@@ -187,16 +187,17 @@ def materialize(changes: Sequence[Tuple[str, List[Optional[str]]]], cut: bool = 
     """
     if cut and changes and changes[-1][0] == "-U":
         changes = changes[:-1]
-    counts: Dict[Tuple[Optional[str], ...], int] = {}
+    rows: List[List[Optional[str]]] = []
     for kind, values in changes:
-        key = tuple(values)
         if kind in ("+I", "+U"):
-            counts[key] = counts.get(key, 0) + 1
-        elif counts.get(key, 0) > 1:
-            counts[key] -= 1
-        else:
-            counts.pop(key, None)
-    return [list(key) for key, count in counts.items() for _ in range(count)]
+            rows.append(values)
+            continue
+        # the last equal row goes, as in Flink's SQL client: the others keep their order
+        for index in range(len(rows) - 1, -1, -1):
+            if rows[index] == values:
+                del rows[index]
+                break
+    return rows
 
 
 def _emit(event: str, **fields: Any) -> None:
@@ -278,8 +279,8 @@ def collect_rows(
 ) -> Tuple[List[Tuple[str, List[Any]]], bool]:
     """Up to ``limit`` changes of a query result, each with its row kind; the flag says the result was cut.
 
-    The query is cancelled once it brings no change for ``idle_timeout`` seconds, ``start_timeout`` before the
-    first one.
+    A running query is cancelled once it brings no change for ``idle_timeout`` seconds, ``start_timeout`` before
+    the first one; a query whose job is starting or restarting is waited for.
     """
     if not start_timeout and not idle_timeout:
         with table_result.collect() as it:
@@ -320,7 +321,11 @@ def collect_rows(
             change = changes.get(timeout=(idle_timeout if rows else start_timeout) or None)
         except queue.Empty:
             try:
-                table_result.get_job_client().cancel().result()
+                client = table_result.get_job_client()
+                if client.get_job_status().result().name != "RUNNING":
+                    # starting or restarting after a failure: no change is no sign of an idle query
+                    continue
+                client.cancel().result()
             except Exception:
                 # the query may have ended at the same moment: then there is nothing to cancel
                 if not drain():
