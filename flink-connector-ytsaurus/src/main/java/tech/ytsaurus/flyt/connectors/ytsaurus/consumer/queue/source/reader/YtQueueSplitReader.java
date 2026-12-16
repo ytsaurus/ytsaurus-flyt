@@ -36,6 +36,7 @@ import org.apache.flink.connector.base.source.reader.splitreader.SplitsChange;
 import org.apache.flink.connector.base.source.reader.splitreader.SplitsRemoval;
 
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.config.YtQueueTrimmedOffsetPolicy;
+import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueErrors;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueReaderOptions;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.model.YtQueueBatch;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.model.YtQueuePullRequest;
@@ -45,6 +46,8 @@ import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.split.YtQueu
 @Slf4j
 public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, YtQueueSplit> {
     private static final int WORKER_CLOSE_TIMEOUT_SECONDS = 10;
+
+    private static final long MOUNT_RETRY_NANOS = TimeUnit.SECONDS.toNanos(1);
 
     private static final AtomicInteger WORKER_THREAD_SEQUENCE = new AtomicInteger();
 
@@ -462,6 +465,23 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
         return records.build();
     }
 
+    private void retryAfterUnmount(SplitCursor cursor) {
+        synchronized (stateMonitor) {
+            if (splits.get(cursor.split.splitId()) != cursor) {
+                return;
+            }
+            if (!cursor.waitingForMount) {
+                log.warn("Waiting for YT queue partition {} to mount at offset {}",
+                        cursor.split.getPartitionIndex(), cursor.nextFetchOffset);
+                cursor.waitingForMount = true;
+            }
+            // Make the delay visible before another worker can acquire this split.
+            cursor.nextPollNanos = System.nanoTime() + MOUNT_RETRY_NANOS;
+            cursor.inFlight = false;
+            stateMonitor.notifyAll();
+        }
+    }
+
     private void releaseInFlight(SplitCursor cursor) {
         synchronized (stateMonitor) {
             if (splits.get(cursor.split.splitId()) == cursor) {
@@ -620,8 +640,17 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
                             releaseInFlight(cursor);
                             return;
                         }
+                        if (cursor.waitingForMount) {
+                            log.info("Resumed YT queue partition {} at offset {}",
+                                    request.getPartitionIndex(), request.getOffset());
+                            cursor.waitingForMount = false;
+                        }
                         handleBatch(cursor, request, batch);
                     } catch (Throwable failure) {
+                        if (YtQueueErrors.isTabletNotMounted(failure)) {
+                            retryAfterUnmount(cursor);
+                            continue;
+                        }
                         releaseInFlight(cursor);
                         if (stopRequested.get() || closed.get()) {
                             return;
@@ -726,6 +755,8 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
         private long nextPollNanos;
 
         private boolean inFlight;
+
+        private boolean waitingForMount;
 
         private SplitCursor(YtQueueSplit split) {
             this.split = split;

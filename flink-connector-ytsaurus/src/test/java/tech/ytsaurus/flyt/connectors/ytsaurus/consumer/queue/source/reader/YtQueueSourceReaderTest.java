@@ -50,9 +50,54 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueTestFixtures.nestedYtError;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueTestFixtures.split;
 
 class YtQueueSourceReaderTest {
+    @Test
+    void consumerCheckpointsOnlyEmittedRowsWhileNextPullWaitsForMount() throws Exception {
+        ApiServiceClient client = mock(ApiServiceClient.class);
+        ApiServiceTransaction transaction = successfulTransaction();
+        when(client.startTransaction(any(StartTransaction.class)))
+                .thenReturn(CompletableFuture.completedFuture(transaction));
+        CountDownLatch unavailable = new CountDownLatch(1);
+        when(client.pullConsumer(any()))
+                .thenReturn(CompletableFuture.completedFuture(new QueueRowset(
+                        new UnversionedRowset(queueSchema(), List.of(queueRow(), queueRow(), queueRow())), 7)))
+                .thenAnswer(ignored -> {
+                    unavailable.countDown();
+                    return CompletableFuture.failedFuture(nestedYtError(1702));
+                })
+                .thenReturn(CompletableFuture.completedFuture(new QueueRowset(
+                        new UnversionedRowset(queueSchema(), List.of(queueRow(), queueRow())), 10)))
+                .thenAnswer(ignored -> new CompletableFuture<QueueRowset>());
+
+        try (YtQueueSourceReader<String> reader = consumerReader(client)) {
+            reader.addSplits(List.of(split("queue-id", 0, 7)));
+            TestingReaderOutput<String> output = new TestingReaderOutput<>();
+            reader.isAvailable().get(5, TimeUnit.SECONDS);
+            reader.pollNext(output);
+            assertThat(unavailable.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(reader.snapshotState(1)).containsExactly(split("queue-id", 0, 8));
+            reader.notifyCheckpointComplete(1);
+            ArgumentCaptor<AdvanceConsumer> advance = ArgumentCaptor.forClass(AdvanceConsumer.class);
+            verify(transaction, timeout(5_000)).advanceConsumer(advance.capture());
+            assertThat(advance.getValue()).extracting("newOffset").isEqualTo(8L);
+
+            assertTimeoutPreemptively(Duration.ofSeconds(8), () -> {
+                while (output.getEmittedRecords().size() < 5) {
+                    reader.isAvailable().get(5, TimeUnit.SECONDS);
+                    reader.pollNext(output);
+                }
+            });
+            ArgumentCaptor<PullConsumer> pulls = ArgumentCaptor.forClass(PullConsumer.class);
+            verify(client, atLeastOnce()).pullConsumer(pulls.capture());
+            assertThat(pulls.getAllValues().get(1).getArgumentsLogString()).contains("offset: 10;");
+            assertThat(pulls.getAllValues().get(2).getArgumentsLogString()).contains("offset: 10;");
+            assertThat(reader.snapshotState(2)).containsExactly(split("queue-id", 0, 12));
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void consumerKeepsReadingDuringCommitAndRestoresSnapshotOffset(boolean failFirstCommit) throws Exception {

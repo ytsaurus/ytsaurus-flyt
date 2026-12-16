@@ -18,6 +18,7 @@ import org.apache.flink.api.connector.source.SplitEnumerator;
 import org.apache.flink.api.connector.source.SplitEnumeratorContext;
 import org.apache.flink.api.connector.source.SplitsAssignment;
 
+import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueErrors;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator.initializer.YtQueueOffsetInitializer;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator.metadata.YtQueueMetadata;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator.metadata.YtQueueMetadataProvider;
@@ -210,6 +211,10 @@ public final class YtQueueSplitEnumerator
         }
         lastHandledDiscoverySequence = attempt.sequence;
         if (attempt.error != null) {
+            if (YtQueueErrors.isTabletNotMounted(attempt.error)) {
+                log.warn("YT queue is unmounted, retrying metadata on the next discovery");
+                return;
+            }
             throw new RuntimeException("Failed to discover YT queue metadata", attempt.error);
         }
         handleMetadata(Objects.requireNonNull(attempt.metadata));
@@ -300,6 +305,11 @@ public final class YtQueueSplitEnumerator
         }
         if (error != null) {
             initializationInProgress = false;
+            if (YtQueueErrors.isOffsetTemporarilyUnavailable(error)) {
+                log.warn("Retrying YT queue offsets for partitions {}..{} on the next discovery "
+                        + "because a tablet or cell is unavailable", firstPartition, partitionCount - 1);
+                return;
+            }
             throw new RuntimeException(
                     "Failed to initialize YT queue offsets for partitions " +
                             firstPartition + ".." + (partitionCount - 1),

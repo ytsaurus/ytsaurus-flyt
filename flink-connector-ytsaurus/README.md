@@ -83,16 +83,17 @@ cd ytsaurus-flyt
 ls flink-connector-ytsaurus/build/libs
 ```
 
-### Queue Sink Integration Tests
+### Queue Integration Tests
 
-Run against a local YTsaurus cluster with authentication disabled and reachable HTTP/RPC proxies:
+Run the following command against a local YTsaurus cluster with authentication disabled and reachable HTTP and RPC proxies.
 
 ```bash
 YT_QUEUE_TEST_PROXY=localhost:18000 ./gradlew :flink-connector-ytsaurus:test \
-  --tests '*YtQueueSinkIntegrationTest' --rerun-tasks
+  --tests '*YtQueueSinkIntegrationTest' --tests '*YtQueueReshardIntegrationTest' --rerun-tasks
 ```
 
-The tests run bounded Flink jobs for ROW/YSON and COLUMN/JSON and check checkpoint/close behavior against YTsaurus.
+The sink tests run bounded Flink jobs for ROW/YSON and COLUMN/JSON and check checkpoint and close behavior against YTsaurus.
+The source tests use one or two workers to read a backlogged queue across a remount and growth from two to four partitions. They require repeated failed pulls during the outage, check every observed offset and row ID, and fail on an empty pull.
 They create and remove their own queues under `//tmp`. Without `YT_QUEUE_TEST_PROXY`, these tests are skipped.
 
 ## Quick Start Guide
@@ -747,7 +748,13 @@ YtQueueSource<String> source = YtQueueSource.<String>builder()
 env.fromSource(source, WatermarkStrategy.noWatermarks(), "ytsaurus-queue");
 ```
 
-`EARLIEST` starts each partition at the earliest row that has not already been trimmed. `LATEST` starts each partition at its current tail, so only rows appended after that partition is initialized are read. A partition discovered after the job has started is initialized according to the same startup mode; with `LATEST`, it starts at its tail at discovery time. The checkpoint stores the next unread offset after the last emitted row, so restored offsets remain authoritative and prefetched but unprocessed rows are replayed after recovery. Queue batches contain consecutive rows: a record offset is the batch start offset plus its position, and the next pull starts at the batch finish offset. New partitions are discovered automatically. Queue data and metadata requests use the configured queue path. Resharding or recreating a queue while the source is running, or restoring from state created before either operation, is not supported. Stop the job before changing the queue and make sure that the selected restore or startup offsets are valid for the new queue.
+`EARLIEST` starts each partition at its first untrimmed row. `LATEST` starts at the tail when the partition is initialized, so it skips rows written before then. The same rules apply to newly discovered partitions. A checkpoint stores the next unread offset after the last emitted row. Flink replays any prefetched rows beyond that offset on recovery.
+
+Queue data and metadata requests use the configured queue path. Each batch contains consecutive rows. The offset of a record is the batch start offset plus its position, and the next pull starts at the batch finish offset.
+
+The source discovers partitions appended to the same queue at `scan.partition-discovery.interval` (default `60 s`). Existing partition indices and offsets must retain their meaning. A pull that encounters `TabletNotMounted` retries the same offset after one second while the worker remains free to read other partitions. This also applies when the queue has a backlog. The retry continues until the partition becomes available or the reader stops. If rows expire during the outage, `scan.trimmed-offset-policy` still applies.
+
+If a newly created tablet has no cell yet, the source retries offset initialization on the next discovery. Stop the job before shrinking, reordering or recreating a queue. Check that the selected startup or restore offsets still refer to the intended rows before restarting.
 
 `SPECIFIC` accepts one offset per partition. The list position is the partition index: `10;20;30` starts partitions 0, 1, and 2 at offsets 10, 20, and 30. Extra values are reserved for partitions discovered later. Checkpointed offsets remain authoritative after restore; configured offsets are used only for partitions that have not been initialized yet. Discovery fails if a partition has no corresponding configured offset.
 
