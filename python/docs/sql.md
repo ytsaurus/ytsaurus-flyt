@@ -44,8 +44,8 @@ place in the script, as a job of its own. `INSERT`s that must share a job go int
     `DESCRIBE`, `EXPLAIN` and `CALL` are accepted, and any other statement fails the script. Put the `INSERT`s into
     one statement set, or run the script with `--mode application`.
   - `application`: the jobs run at the same time on the task slots of the cluster. `parallelism.default` is every
-    slot of the cluster unless set, so the first job takes them all and the next one waits for a slot: `SET` a
-    `parallelism.default` that lets the jobs fit.
+    slot of a cluster you sized ([Resources](flink-configuration.md#resources)), so the first job takes them all
+    and the next one waits for a slot: `SET` a `parallelism.default` that lets the jobs fit.
 
 ## Options
 

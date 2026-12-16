@@ -26,6 +26,12 @@ class WorkerSize:
     memory: int
 
 
+def taskmanager_cpu_is_set(user: Mapping[str, str]) -> bool:
+    """Whether the user sized the TaskManager's cpu. Without any size of theirs ``parallelism.default`` is 1:
+    a higher one reorders the rows of a query between its parallel tasks, which has to be a choice."""
+    return FLYT_TM_CPU_KEY in user or TASK_SLOTS_KEY in user
+
+
 def resolve_taskmanager_size(user: Mapping[str, str]) -> WorkerSize:
     """The cpu defaults to the task slots when they are set."""
     return WorkerSize(
