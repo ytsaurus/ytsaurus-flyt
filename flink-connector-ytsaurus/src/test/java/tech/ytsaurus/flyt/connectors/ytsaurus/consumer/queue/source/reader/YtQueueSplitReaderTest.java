@@ -399,7 +399,7 @@ class YtQueueSplitReaderTest {
             return completedBatch(schema, offset, row(offset + 100), row(offset + 101));
         });
         YtQueueSplit queueSplit = split("queue-id", 0, 7);
-        YtQueueSplitReader reader = reader(() -> puller, SHORT_BACKOFF, 1, 2);
+        YtQueueSplitReader reader = readerWithFastMountRetry(puller, YtQueueTrimmedOffsetPolicy.FAIL);
         reader.handleSplitsChanges(new SplitsAddition<>(List.of(queueSplit)));
 
         List<Long> offsets = new ArrayList<>();
@@ -491,7 +491,7 @@ class YtQueueSplitReaderTest {
             }
             return completedBatch(queueSchema(), Math.max(12, request.getOffset()), row());
         });
-        YtQueueSplitReader reader = reader(() -> puller, SHORT_BACKOFF, 1, 1, policy);
+        YtQueueSplitReader reader = readerWithFastMountRetry(puller, policy);
         YtQueueSplit original = split("queue-id", 0, 7);
         reader.handleSplitsChanges(new SplitsAddition<>(List.of(original)));
         if (policy == YtQueueTrimmedOffsetPolicy.FAIL) {
@@ -761,6 +761,13 @@ class YtQueueSplitReaderTest {
                 new YtQueueReaderOptions(100, 1024, backoff, workerCount, bufferCapacity),
                 trimmedOffsetPolicy
         );
+        readers.add(reader);
+        return reader;
+    }
+
+    private YtQueueSplitReader readerWithFastMountRetry(YtQueuePuller puller, YtQueueTrimmedOffsetPolicy policy) {
+        YtQueueSplitReader reader = new YtQueueSplitReader(
+                () -> puller, new YtQueueReaderOptions(100, 1024, SHORT_BACKOFF, 1, 1), policy, Duration.ofMillis(50));
         readers.add(reader);
         return reader;
     }

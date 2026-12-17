@@ -1,6 +1,7 @@
 package tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.reader;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -47,8 +48,6 @@ import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.split.YtQueu
 public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, YtQueueSplit> {
     private static final int WORKER_CLOSE_TIMEOUT_SECONDS = 10;
 
-    private static final long MOUNT_RETRY_NANOS = TimeUnit.SECONDS.toNanos(1);
-
     private static final AtomicInteger WORKER_THREAD_SEQUENCE = new AtomicInteger();
 
     private static final BufferedResult WAKE_UP_SIGNAL = BufferedResult.wakeUpSignal();
@@ -60,6 +59,8 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
     private final long maxDataWeightBytes;
 
     private final long emptyPollBackoffNanos;
+
+    private final long mountRetryNanos;
 
     private final YtQueueTrimmedOffsetPolicy trimmedOffsetPolicy;
 
@@ -101,6 +102,19 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
             Supplier<? extends YtQueuePuller> pullerSupplier,
             YtQueueReaderOptions options,
             YtQueueTrimmedOffsetPolicy trimmedOffsetPolicy) {
+        this(pullerSupplier, options, trimmedOffsetPolicy, Duration.ofSeconds(1));
+    }
+
+    @VisibleForTesting
+    YtQueueSplitReader(
+            Supplier<? extends YtQueuePuller> pullerSupplier,
+            YtQueueReaderOptions options,
+            YtQueueTrimmedOffsetPolicy trimmedOffsetPolicy,
+            Duration mountRetryDelay) {
+        if (mountRetryDelay.isZero() || mountRetryDelay.isNegative()) {
+            throw new IllegalArgumentException("mountRetryDelay must be positive");
+        }
+        this.mountRetryNanos = mountRetryDelay.toNanos();
         this.pullerSupplier = Objects.requireNonNull(pullerSupplier, "pullerSupplier");
         Objects.requireNonNull(options, "options");
         this.maxRows = options.getMaxRows();
@@ -476,7 +490,7 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
                 cursor.waitingForMount = true;
             }
             // Make the delay visible before another worker can acquire this split.
-            cursor.nextPollNanos = System.nanoTime() + MOUNT_RETRY_NANOS;
+            cursor.nextPollNanos = System.nanoTime() + mountRetryNanos;
             cursor.inFlight = false;
             stateMonitor.notifyAll();
         }

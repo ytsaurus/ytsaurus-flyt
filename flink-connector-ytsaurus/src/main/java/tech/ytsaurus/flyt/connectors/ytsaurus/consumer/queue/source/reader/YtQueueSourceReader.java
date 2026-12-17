@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
 import lombok.extern.slf4j.Slf4j;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.connector.source.ReaderOutput;
 import org.apache.flink.api.connector.source.SourceReaderContext;
 import org.apache.flink.configuration.Configuration;
@@ -113,8 +114,20 @@ public final class YtQueueSourceReader<T>
             Configuration configuration,
             SourceReaderContext context,
             YtQueueOffsetCommitter offsetCommitter) throws Exception {
+        this(pullerFactory, deserializer, splitReaderSupplier(pullerFactory, options, trimmedOffsetPolicy),
+                configuration, context, offsetCommitter);
+    }
+
+    @VisibleForTesting
+    YtQueueSourceReader(
+            YtQueuePullerFactory pullerFactory,
+            YtQueueRecordDeserializer<T> deserializer,
+            Supplier<SplitReader<YtQueueRawRecord, YtQueueSplit>> splitReaders,
+            Configuration configuration,
+            SourceReaderContext context,
+            YtQueueOffsetCommitter offsetCommitter) throws Exception {
         super(
-                splitReaderSupplier(pullerFactory, options, trimmedOffsetPolicy),
+                splitReaders,
                 new YtQueueRecordEmitter<>(deserializer),
                 Objects.requireNonNull(configuration, "Flink reader configuration must not be null"),
                 Objects.requireNonNull(context, "Source reader context must not be null")

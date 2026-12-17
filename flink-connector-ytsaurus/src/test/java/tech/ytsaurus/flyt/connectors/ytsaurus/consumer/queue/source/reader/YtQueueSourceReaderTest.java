@@ -61,6 +61,7 @@ class YtQueueSourceReaderTest {
         when(client.startTransaction(any(StartTransaction.class)))
                 .thenReturn(CompletableFuture.completedFuture(transaction));
         CountDownLatch unavailable = new CountDownLatch(1);
+        CompletableFuture<QueueRowset> retriedPull = new CompletableFuture<>();
         when(client.pullConsumer(any()))
                 .thenReturn(CompletableFuture.completedFuture(new QueueRowset(
                         new UnversionedRowset(queueSchema(), List.of(queueRow(), queueRow(), queueRow())), 7)))
@@ -68,8 +69,7 @@ class YtQueueSourceReaderTest {
                     unavailable.countDown();
                     return CompletableFuture.failedFuture(nestedYtError(1702));
                 })
-                .thenReturn(CompletableFuture.completedFuture(new QueueRowset(
-                        new UnversionedRowset(queueSchema(), List.of(queueRow(), queueRow())), 10)))
+                .thenReturn(retriedPull)
                 .thenAnswer(ignored -> new CompletableFuture<QueueRowset>());
 
         try (YtQueueSourceReader<String> reader = consumerReader(client)) {
@@ -84,6 +84,8 @@ class YtQueueSourceReaderTest {
             verify(transaction, timeout(5_000)).advanceConsumer(advance.capture());
             assertThat(advance.getValue()).extracting("newOffset").isEqualTo(8L);
 
+            retriedPull.complete(new QueueRowset(
+                    new UnversionedRowset(queueSchema(), List.of(queueRow(), queueRow())), 10));
             assertTimeoutPreemptively(Duration.ofSeconds(8), () -> {
                 while (output.getEmittedRecords().size() < 5) {
                     reader.isAvailable().get(5, TimeUnit.SECONDS);
@@ -168,10 +170,13 @@ class YtQueueSourceReaderTest {
     }
 
     private static YtQueueSourceReader<String> consumerReader(ApiServiceClient client) throws Exception {
+        YtQueuePullerFactory factory =
+                () -> new DirectYtQueuePuller(client, "//home/test/queue", "//home/test/consumer", null);
         return new YtQueueSourceReader<>(
-                () -> new DirectYtQueuePuller(client, "//home/test/queue", "//home/test/consumer", null),
+                factory,
                 (row, schema) -> "record",
-                readerOptions(),
+                () -> new YtQueueSplitReader(factory, readerOptions(), YtQueueTrimmedOffsetPolicy.FAIL,
+                        Duration.ofMillis(50)),
                 new Configuration(),
                 new TestingReaderContext(),
                 new YTsaurusQueueConsumerOffsetCommitter(

@@ -93,7 +93,7 @@ YT_QUEUE_TEST_PROXY=localhost:18000 ./gradlew :flink-connector-ytsaurus:test \
 ```
 
 The sink tests run bounded Flink jobs for ROW/YSON and COLUMN/JSON and check checkpoint and close behavior against YTsaurus.
-The source tests use one or two workers to read a backlogged queue across a remount and growth from two to four partitions. They require repeated failed pulls during the outage, check every observed offset and row ID, and fail on an empty pull.
+The source tests use one or two workers to read a backlogged queue. They check that a healthy partition keeps advancing while another tablet is unmounted, then exercise a full remount and growth from two to four partitions. They verify every observed offset and row ID and fail on an empty pull.
 They create and remove their own queues under `//tmp`. Without `YT_QUEUE_TEST_PROXY`, these tests are skipped.
 
 ## Quick Start Guide
