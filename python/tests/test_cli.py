@@ -1,11 +1,13 @@
 """CLI behaviour (jobshell, profile banner)."""
 
 import contextlib
+import types
 from pathlib import Path
 
 import pytest
 import yaml
 from click.testing import CliRunner
+from yt.wrapper.errors import YtOperationFailedError
 
 from ytsaurus_flyt.__main__ import STARTER_ENVIRONMENT, cli
 from ytsaurus_flyt.config import FlytConfig
@@ -622,3 +624,27 @@ def test_run_sql_script_launches_the_sql_runner_of_the_package(monkeypatch, tmp_
         result = CliRunner().invoke(cli, args, catch_exceptions=False)
         assert result.exit_code == 0, result.output
         assert captured["job_command"] == "-m ytsaurus_flyt.sql_runner ../script.sql"
+
+    # a run that waits for the script prints its query results
+    monkeypatch.setattr("ytsaurus_flyt.ui_tracker.FlinkUIWatcher", lambda **_kw: contextlib.nullcontext())
+    monkeypatch.setattr("ytsaurus_flyt.__main__.launch_vanilla_job", lambda **_kw: types.SimpleNamespace(id="op"))
+    events = [{"event": "query_result", "truncated": False, "columns": ["n"]}, {"event": "row", "values": ["1"]}]
+    monkeypatch.setattr("ytsaurus_flyt.__main__.read_sql_events", lambda _c, op_id: events if op_id == "op" else None)
+    result = CliRunner().invoke(cli, ["run", str(sql)], catch_exceptions=False)
+    assert result.exit_code == 0 and "Query 1: 1 rows\nn\n-\n1" in result.output
+
+    # a script that fails prints the results before the failure and the statement that failed
+    def failed_launch(**_kw):  # type: ignore[no-untyped-def]
+        raise YtOperationFailedError("op", "failed", None, [], "http://yt/op")
+
+    monkeypatch.setattr("ytsaurus_flyt.__main__.launch_vanilla_job", failed_launch)
+    events.append({"event": "statement_failed", "index": 1, "kind": "query", "error": "Table not found"})
+    result = CliRunner().invoke(cli, ["run", str(sql)])
+    assert result.exit_code == 1 and "Query 1: 1 rows" in result.output
+    assert "Statement 1 (query) failed: Table not found\nOperation: http://yt/op" in result.output
+    # an operation that failed for another reason keeps the error of YT
+    events.clear()
+    result = CliRunner().invoke(cli, ["run", str(sql)])
+    assert isinstance(result.exception, YtOperationFailedError)
+    monkeypatch.setattr("ytsaurus_flyt.__main__.read_sql_events", lambda _c, _op: None)
+    assert isinstance(CliRunner().invoke(cli, ["run", str(sql)]).exception, YtOperationFailedError)

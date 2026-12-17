@@ -58,6 +58,16 @@ a Flink duration such as `30 s` or `5 min`; a number without a unit is milliseco
 A value of these options that the runner cannot use fails the script before a query's job is submitted: at its
 `SET`, or at the first query when it comes from a leading `SET` or from the job's Flink configuration.
 
+`flyt run` prints the result of every query as a table once the operation ends, with a line break or a tab of
+a value shown as `\n` or `\t`. The results of `SHOW`, `DESCRIBE`, `EXPLAIN` and `CALL` are not tables: they stay
+on the stderr of the job that ran the script.
+
+- A script that fails still prints the queries that ran before the failure, then the statement that failed, and
+  `flyt run` exits with an error.
+- The results are read from the job's stderr, which YT serves up to a minute after the operation ends. If they do
+  not arrive in that time, `flyt run` says so and exits 0: read the job's stderr.
+- With `-d` `flyt run` does not wait for the script and prints nothing.
+
 ## Jobs
 
 Every statement that submits a job (`INSERT`, `CREATE TABLE ... AS SELECT`, a statement set) submits it at its
