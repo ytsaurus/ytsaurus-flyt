@@ -62,6 +62,11 @@ public class YtQueueConnectorOptions {
                     .durationType()
                     .defaultValue(Duration.ofMillis(250));
 
+    public static final ConfigOption<Duration> MOUNT_RETRY_DELAY =
+            ConfigOptions.key("scan.mount-retry-delay")
+                    .durationType()
+                    .defaultValue(Duration.ofSeconds(1));
+
     public static final ConfigOption<Integer> ASYNC_WORKER_COUNT =
             ConfigOptions.key("scan.async.worker-count")
                     .intType()

@@ -394,8 +394,7 @@ class YtQueueSplitReaderTest {
         });
         YtQueueSplit queueSplit = split("queue-id", 0, 7);
         YtQueueSplitReader reader = new YtQueueSplitReader(
-                () -> puller, new YtQueueReaderOptions(100, 1024, SHORT_BACKOFF, 1, 1),
-                YtQueueTrimmedOffsetPolicy.FAIL, Duration.ofMillis(50));
+                () -> puller, new YtQueueReaderOptions(100, 1024, SHORT_BACKOFF, Duration.ofMillis(50), 1, 1));
         readers.add(reader);
         reader.handleSplitsChanges(new SplitsAddition<>(List.of(queueSplit)));
 

@@ -1,7 +1,6 @@
 package tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.reader;
 
 import java.io.IOException;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -102,24 +101,12 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
             Supplier<? extends YtQueuePuller> pullerSupplier,
             YtQueueReaderOptions options,
             YtQueueTrimmedOffsetPolicy trimmedOffsetPolicy) {
-        this(pullerSupplier, options, trimmedOffsetPolicy, Duration.ofSeconds(1));
-    }
-
-    @VisibleForTesting
-    YtQueueSplitReader(
-            Supplier<? extends YtQueuePuller> pullerSupplier,
-            YtQueueReaderOptions options,
-            YtQueueTrimmedOffsetPolicy trimmedOffsetPolicy,
-            Duration mountRetryDelay) {
-        if (mountRetryDelay.isZero() || mountRetryDelay.isNegative()) {
-            throw new IllegalArgumentException("mountRetryDelay must be positive");
-        }
-        this.mountRetryNanos = mountRetryDelay.toNanos();
         this.pullerSupplier = Objects.requireNonNull(pullerSupplier, "pullerSupplier");
         Objects.requireNonNull(options, "options");
         this.maxRows = options.getMaxRows();
         this.maxDataWeightBytes = options.getMaxDataWeightBytes();
         this.emptyPollBackoffNanos = options.getEmptyPollBackoff().toNanos();
+        this.mountRetryNanos = options.getMountRetryDelay().toNanos();
         this.trimmedOffsetPolicy = trimmedOffsetPolicy;
         this.configuredWorkerCount = options.getWorkerCount();
         this.readBuffer = new LinkedBlockingQueue<>(options.getBufferCapacity());
@@ -128,10 +115,12 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
                 YtQueueSplitReader::createWorkerThread);
         log.info(
                 "Opened YT queue split reader with max row count {}, max data weight {} bytes, "
-                        + "empty poll backoff {}, {} workers, buffer capacity {}, and trimmed offset policy {}",
+                        + "empty poll backoff {}, mount retry delay {}, {} workers, buffer capacity {}, "
+                        + "and trimmed offset policy {}",
                 options.getMaxRows(),
                 options.getMaxDataWeightBytes(),
                 options.getEmptyPollBackoff(),
+                options.getMountRetryDelay(),
                 configuredWorkerCount,
                 options.getBufferCapacity(),
                 trimmedOffsetPolicy);

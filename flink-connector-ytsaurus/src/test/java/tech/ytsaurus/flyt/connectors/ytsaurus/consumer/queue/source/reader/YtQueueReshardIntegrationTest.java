@@ -118,7 +118,8 @@ class YtQueueReshardIntegrationTest {
                          return offsets;
                      }, 1000);
              YtQueueSplitReader reader = new YtQueueSplitReader(() -> new ObservedPuller(client),
-                     new YtQueueReaderOptions(BATCH_SIZE, 65536, Duration.ofMillis(250), 1, BUFFER_CAPACITY))) {
+                     new YtQueueReaderOptions(BATCH_SIZE, 65536, Duration.ofMillis(250),
+                             Duration.ofMillis(100), 1, BUFFER_CAPACITY))) {
             context.registerReader(0, "localhost");
             enumerator.start();
             discover(reader, 0, 2);

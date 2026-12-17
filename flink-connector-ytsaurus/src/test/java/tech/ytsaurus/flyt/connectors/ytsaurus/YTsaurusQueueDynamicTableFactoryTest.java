@@ -66,6 +66,7 @@ class YTsaurusQueueDynamicTableFactoryTest {
         Map<String, String> options = validSqlOptions();
         options.put("scan.startup.mode", "SPECIFIC");
         options.put("scan.startup.specific-offsets", "10;20;30");
+        options.put("scan.mount-retry-delay", "750 ms");
         options.put("scan.async.worker-count", "2");
         options.put("scan.async.buffer-capacity", "4");
         options.put("scan.parallelism", "2");
@@ -76,9 +77,10 @@ class YTsaurusQueueDynamicTableFactoryTest {
         for (DynamicTableSource current : List.of(source, source.copy())) {
             assertThat(runtimeProvider(current).createSource())
                     .extracting("startupMode", "specificOffsets", "trimmedOffsetPolicy",
+                            "readerOptions.emptyPollBackoff", "readerOptions.mountRetryDelay",
                             "readerOptions.workerCount", "readerOptions.bufferCapacity")
                     .containsExactly(YtQueueStartupMode.SPECIFIC, List.of(10L, 20L, 30L),
-                            YtQueueTrimmedOffsetPolicy.SKIP, 2, 4);
+                            YtQueueTrimmedOffsetPolicy.SKIP, Duration.ofMillis(250), Duration.ofMillis(750), 2, 4);
         }
     }
 
@@ -210,6 +212,8 @@ class YTsaurusQueueDynamicTableFactoryTest {
             "scan.max-row-count, 0",
             "scan.max-data-weight, 0 bytes",
             "scan.poll-backoff, 0 ms",
+            "scan.mount-retry-delay, 0 ms",
+            "scan.mount-retry-delay, 9223372037 s",
             "scan.async.worker-count, 0",
             "scan.async.buffer-capacity, 0"
     })
@@ -221,7 +225,9 @@ class YTsaurusQueueDynamicTableFactoryTest {
                 ValidationException.class,
                 () -> createSource(options));
 
-        assertThat(failure).hasRootCauseInstanceOf(IllegalArgumentException.class);
+        assertThat(failure.getCause())
+                .hasMessage("Invalid queue reader options")
+                .hasCauseInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -307,6 +313,7 @@ class YTsaurusQueueDynamicTableFactoryTest {
 
         assertThat(source).extracting("readMode").isEqualTo(YtQueueReadMode.ROW);
         assertThat(source).extracting("columnModeOptions").isNull();
+        assertThat(source).extracting("readerOptions.mountRetryDelay").isEqualTo(Duration.ofSeconds(1));
         assertRecordDeserializer(source, YtQueueRowDataDeserializer.class);
     }
 
