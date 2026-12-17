@@ -73,10 +73,4 @@ public final class YtQueueReaderOptions implements Serializable {
         }
         return value;
     }
-
-    private Object readResolve() {
-        return mountRetryDelay == null
-                ? new YtQueueReaderOptions(maxRows, maxDataWeightBytes, emptyPollBackoff, workerCount, bufferCapacity)
-                : this;
-    }
 }
