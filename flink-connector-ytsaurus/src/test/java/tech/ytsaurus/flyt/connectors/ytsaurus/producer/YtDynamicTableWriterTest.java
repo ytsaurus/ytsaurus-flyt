@@ -22,7 +22,7 @@ import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 import tech.ytsaurus.client.ApiServiceTransaction;
 import tech.ytsaurus.client.YTsaurusClient;
-import tech.ytsaurus.client.request.ModifyRowsRequest;
+import tech.ytsaurus.client.request.AbstractModifyRowsRequest;
 import tech.ytsaurus.client.request.StartTransaction;
 import tech.ytsaurus.flyt.connectors.datametrics.DataMetricsWriterDelegate;
 import tech.ytsaurus.flyt.connectors.datametrics.NoopDataMetricsWriterDelegate;
@@ -220,7 +220,7 @@ class YtDynamicTableWriterTest {
         ApiServiceTransaction transaction = mock(ApiServiceTransaction.class);
         when(ytClient.startTransaction(any(StartTransaction.class)))
                 .thenReturn(CompletableFuture.completedFuture(transaction));
-        when(transaction.modifyRows(any(ModifyRowsRequest.class)))
+        when(transaction.modifyRows(any(AbstractModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(transaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
         DataMetricsWriterDelegate dataMetrics = mock(DataMetricsWriterDelegate.class);
@@ -253,7 +253,7 @@ class YtDynamicTableWriterTest {
         try {
             writer.write(GenericRowData.of(1L));
             writer.write(GenericRowData.of(2L));
-            verify(transaction, never()).modifyRows(any(ModifyRowsRequest.class));
+            verify(transaction, never()).modifyRows(any(AbstractModifyRowsRequest.class));
             verify(transaction, never()).commit();
             assertThat(writer.isBusy()).isTrue();
 
@@ -271,7 +271,9 @@ class YtDynamicTableWriterTest {
         verify(dataMetrics, times(3)).onRecord(any(RowData.class));
         verify(dataMetrics, times(2)).onCommit();
         verify(transaction, times(2)).commit();
-        ArgumentCaptor<ModifyRowsRequest> requests = ArgumentCaptor.forClass(ModifyRowsRequest.class);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<AbstractModifyRowsRequest<?, ?>> requests =
+                ArgumentCaptor.forClass(AbstractModifyRowsRequest.class);
         verify(transaction, times(2)).modifyRows(requests.capture());
         assertThat(requests.getAllValues())
                 .allMatch(request -> ModifyRowsRequestBodies.body(request).hasSequenceNumber() == preserveWriteOrder);
@@ -289,7 +291,7 @@ class YtDynamicTableWriterTest {
         ApiServiceTransaction transaction = mock(ApiServiceTransaction.class);
         when(ytClient.startTransaction(any(StartTransaction.class)))
                 .thenReturn(CompletableFuture.completedFuture(transaction));
-        when(transaction.modifyRows(any(ModifyRowsRequest.class)))
+        when(transaction.modifyRows(any(AbstractModifyRowsRequest.class)))
                 .thenReturn(CompletableFuture.completedFuture(null));
         when(transaction.commit()).thenReturn(CompletableFuture.completedFuture(null));
         MetricsSupplier recordedMetrics = new MetricsSupplier("test");
