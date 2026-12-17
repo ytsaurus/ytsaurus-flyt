@@ -128,4 +128,4 @@ graph LR
     L --> build
 
 ```
-Not drawn: `config` and `models`, used by almost every module; `ui_tracker` and `jobshell_resolve`, which find the Flink UI and the driver job of a running operation for `flyt run`, `flyt ui` and `flyt jobshell`; and the helpers `job_proxy` (the YT proxy of application-mode jobs), `yt_client`, `credentials`, `cli_helpers`, `container_runtime`, `flink_lib_jars` and `jar_utils`; `__init__` only re-exports the public API.
+Not drawn: `config` and `models`, used by almost every module; `ui_tracker` and `jobshell_resolve`, which find the Flink UI and the driver job of a running operation for `flyt run` and `flyt jobshell`; and the helpers `job_proxy` (the YT proxy of application-mode jobs), `yt_client`, `credentials`, `cli_helpers`, `container_runtime`, `flink_lib_jars` and `jar_utils`; `__init__` only re-exports the public API.

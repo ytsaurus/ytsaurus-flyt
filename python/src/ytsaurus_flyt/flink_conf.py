@@ -77,9 +77,9 @@ JVM_COMMON_OPTS = (
 RUNTIME_FLINK_KEYS = frozenset(
     {"jobmanager.rpc.address", "rest.address", "taskmanager.host", "taskmanager.resource-id"}
 )
-# Dropped: the REST server binds on rest.port, where TaskManagers and `flyt ui` look for it.
+# Dropped: the REST server binds on rest.port, where TaskManagers and the link to the Flink Web UI look for it.
 REST_BIND_PORT_KEY = "rest.bind-port"
-# How YT jobs and `flyt ui` reach the Flink processes; a user value is replaced with a warning.
+# How YT jobs and the user's browser reach the Flink processes; a user value is replaced with a warning.
 # Bind addresses must be every interface; fixed TaskManager ports collide on a shared exec node.
 FLYT_NETWORK_OPTIONS: Mapping[str, str] = {
     "rest.port": str(FLINK_REST_PORT),
