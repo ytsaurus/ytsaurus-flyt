@@ -752,9 +752,11 @@ env.fromSource(source, WatermarkStrategy.noWatermarks(), "ytsaurus-queue");
 
 Queue data and metadata requests use the configured queue path. Each batch contains consecutive rows. The offset of a record is the batch start offset plus its position, and the next pull starts at the batch finish offset.
 
-The source discovers partitions appended to the same queue at `scan.partition-discovery.interval` (default `60 s`). Existing partition indices and offsets must retain their meaning. A pull that encounters `TabletNotMounted` retries the same offset after one second while the worker remains free to read other partitions. This also applies when the queue has a backlog. The retry continues until the partition becomes available or the reader stops. If rows expire during the outage, `scan.trimmed-offset-policy` still applies.
+**Only append new partitions to the end of the queue.** Expanding a tablet range that ends before the last tablet inserts partitions in the middle and shifts subsequent partition indices. The source cannot detect this shift. It can apply a saved offset to the wrong partition, skipping or replaying rows.
 
-If a newly created tablet has no cell yet, the source retries offset initialization on the next discovery. Stop the job before shrinking, reordering or recreating a queue. Check that the selected startup or restore offsets still refer to the intended rows before restarting.
+The source checks for new partitions every `scan.partition-discovery.interval` (default `60 s`). If a newly created tablet has no cell yet, the source retries offset initialization on the next discovery. Stop the job before shrinking, reordering or recreating a queue. Check that the selected startup or restore offsets still refer to the intended rows before restarting.
+
+A pull that encounters `TabletNotMounted` retries the same offset after one second while the worker remains free to read other partitions. This also applies when the queue has a backlog. The retry continues until the partition becomes available or the reader stops. If rows expire during the outage, `scan.trimmed-offset-policy` still applies.
 
 `SPECIFIC` accepts one offset per partition. The list position is the partition index: `10;20;30` starts partitions 0, 1, and 2 at offsets 10, 20, and 30. Extra values are reserved for partitions discovered later. Checkpointed offsets remain authoritative after restore; configured offsets are used only for partitions that have not been initialized yet. Discovery fails if a partition has no corresponding configured offset.
 
@@ -886,7 +888,7 @@ Metadata columns are not supported in either mode, so `$timestamp`, `$cumulative
 | `scan.poll-backoff` | Duration | `250 ms` | Delay after an empty poll |
 | `scan.async.worker-count` | Integer | `1` | Maximum background pull workers per source reader; capped by assigned partitions |
 | `scan.async.buffer-capacity` | Integer | `2` | Capacity of the internal prefetch queue, measured in batches |
-| `scan.partition-discovery.interval` | Duration | `60 s` | Interval for discovering new queue partitions |
+| `scan.partition-discovery.interval` | Duration | `60 s` | Interval for discovering partitions appended to the end of the queue. Inserting partitions in the middle is unsupported. |
 | `scan.read-mode` | Enum | `ROW` | `ROW` reads the whole queue row as a record, `COLUMN` reads a payload from one column |
 | `scan.value-column` | String | `value` | Queue column with the payload; requires `scan.read-mode` = `COLUMN` |
 | `scan.codec-column` | String | - | Queue column with the YTsaurus codec name; without it the payload is read as is; requires `scan.read-mode` = `COLUMN` |
