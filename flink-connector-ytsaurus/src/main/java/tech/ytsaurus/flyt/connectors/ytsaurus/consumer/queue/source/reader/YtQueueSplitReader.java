@@ -489,7 +489,6 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
                         cursor.split.getPartitionIndex(), cursor.nextFetchOffset);
                 cursor.waitingForMount = true;
             }
-            // Make the delay visible before another worker can acquire this split.
             cursor.nextPollNanos = System.nanoTime() + mountRetryNanos;
             cursor.inFlight = false;
             stateMonitor.notifyAll();

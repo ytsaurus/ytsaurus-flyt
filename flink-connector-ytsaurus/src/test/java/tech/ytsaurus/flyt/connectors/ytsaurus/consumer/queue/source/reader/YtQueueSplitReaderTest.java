@@ -322,7 +322,6 @@ class YtQueueSplitReaderTest {
             } else if (call == 2) {
                 thirdPull.countDown();
             }
-            // Publish completion to the reader only after accounting for the finished pull.
             return batch.whenComplete((ignored, error) -> inFlight.decrementAndGet());
         });
         YtQueueSplit queueSplit = split("queue-id", 0, 7);
