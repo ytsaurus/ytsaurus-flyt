@@ -83,16 +83,17 @@ cd ytsaurus-flyt
 ls flink-connector-ytsaurus/build/libs
 ```
 
-### Queue Integration Tests
+### Queue Sink Integration Tests
 
-Use a local YTsaurus cluster with authentication disabled and both HTTP and RPC proxies reachable.
+Run against a local YTsaurus cluster with authentication disabled and reachable HTTP/RPC proxies:
 
 ```bash
 YT_QUEUE_TEST_PROXY=localhost:18000 ./gradlew :flink-connector-ytsaurus:test \
-  --tests '*YtQueueSinkIntegrationTest' --tests '*YtQueueReshardIntegrationTest' --rerun-tasks
+  --tests '*YtQueueSinkIntegrationTest' --rerun-tasks
 ```
 
-The tests create temporary queues under `//tmp` and remove them on exit. Gradle skips them unless `YT_QUEUE_TEST_PROXY` is set.
+The tests run bounded Flink jobs for ROW/YSON and COLUMN/JSON and check checkpoint/close behavior against YTsaurus.
+They create and remove their own queues under `//tmp`. Without `YT_QUEUE_TEST_PROXY`, these tests are skipped.
 
 ## Quick Start Guide
 
@@ -746,19 +747,9 @@ YtQueueSource<String> source = YtQueueSource.<String>builder()
 env.fromSource(source, WatermarkStrategy.noWatermarks(), "ytsaurus-queue");
 ```
 
-In direct mode, `scan.startup.mode` sets the starting offset for each partition, including those added while the job runs.
+`EARLIEST` starts each partition at the earliest row that has not already been trimmed. `LATEST` starts each partition at its current tail, so only rows appended after that partition is initialized are read. A partition discovered after the job has started is initialized according to the same startup mode; with `LATEST`, it starts at its tail at discovery time. The checkpoint stores the next unread offset after the last emitted row, so restored offsets remain authoritative and prefetched but unprocessed rows are replayed after recovery. Queue batches contain consecutive rows: a record offset is the batch start offset plus its position, and the next pull starts at the batch finish offset. New partitions are discovered automatically. Queue data and metadata requests use the configured queue path. Resharding or recreating a queue while the source is running, or restoring from state created before either operation, is not supported. Stop the job before changing the queue and make sure that the selected restore or startup offsets are valid for the new queue.
 
-- `EARLIEST` starts at the first untrimmed row.
-- `LATEST` skips rows already in the partition at initialization.
-- `SPECIFIC` takes offsets in partition order. For example, `10;20;30` starts partitions 0, 1 and 2 at offsets 10, 20 and 30. Include offsets for future partitions or discovery will fail when they appear.
-
-On recovery, Flink resumes each partition at its checkpointed offset and rereads any prefetched rows it had not yet processed.
-
-**Add partitions only at the end of the queue.** Inserting tablets in the middle shifts subsequent partition indices. The source cannot detect the shift and may skip or replay rows. Stop the job before shrinking, reordering or recreating a queue. Verify the offsets against the new partition layout before restarting.
-
-The source checks for new partitions every 60 seconds by default (`scan.partition-discovery.interval`). If a new tablet has no cell yet, the source retries on the next check.
-
-On `TabletNotMounted`, the reader retries the same offset after one second and continues reading other partitions. If YTsaurus trims the requested row, `scan.trimmed-offset-policy` applies.
+`SPECIFIC` accepts one offset per partition. The list position is the partition index: `10;20;30` starts partitions 0, 1, and 2 at offsets 10, 20, and 30. Extra values are reserved for partitions discovered later. Checkpointed offsets remain authoritative after restore; configured offsets are used only for partitions that have not been initialized yet. Discovery fails if a partition has no corresponding configured offset.
 
 Each source reader uses one shared YTsaurus client and pulls assigned partitions in background workers. The configured worker count is a maximum: a reader never starts more workers than it has assigned partitions. `fetch()` returns prefetched batches from a bounded `LinkedBlockingQueue`; its capacity is measured in batches, not rows. The capacity limits this internal queue, while each worker can additionally hold one in-flight or completed batch and Flink maintains its own handover buffer. Pausing a partition stops new pulls, but batches prefetched before the pause can still be emitted.
 
@@ -888,7 +879,7 @@ Metadata columns are not supported in either mode, so `$timestamp`, `$cumulative
 | `scan.poll-backoff` | Duration | `250 ms` | Delay after an empty poll |
 | `scan.async.worker-count` | Integer | `1` | Maximum background pull workers per source reader; capped by assigned partitions |
 | `scan.async.buffer-capacity` | Integer | `2` | Capacity of the internal prefetch queue, measured in batches |
-| `scan.partition-discovery.interval` | Duration | `60 s` | How often the source checks for new partitions |
+| `scan.partition-discovery.interval` | Duration | `60 s` | Interval for discovering new queue partitions |
 | `scan.read-mode` | Enum | `ROW` | `ROW` reads the whole queue row as a record, `COLUMN` reads a payload from one column |
 | `scan.value-column` | String | `value` | Queue column with the payload; requires `scan.read-mode` = `COLUMN` |
 | `scan.codec-column` | String | - | Queue column with the YTsaurus codec name; without it the payload is read as is; requires `scan.read-mode` = `COLUMN` |
