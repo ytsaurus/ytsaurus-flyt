@@ -310,3 +310,21 @@ def test_wait_job_completed_returns_once_the_job_completes(helper, monkeypatch):
     monkeypatch.setattr(helper, "yt_request", answer)
     monkeypatch.setattr(helper.time, "sleep", lambda s: None)
     assert helper.main(["wait-job-completed", "--operation-id", "op-1", "--job-id", "jm-1"]) == 0
+
+
+def test_publish_web_ui_puts_the_address_into_the_description_of_the_operation(helper, monkeypatch):
+    calls = []
+
+    def answer(command, params, body=None, method=None):
+        calls.append((command, body))
+        if body["operation_id"] == "op-2":
+            raise OSError("proxy unavailable")
+        return {}
+
+    monkeypatch.setattr(helper, "yt_request", answer)
+    assert helper.main(["publish-web-ui", "--operation-id", "op-1", "--url", "http://[2a02::fb]:27050"]) == 0
+    url = {"$attributes": {"_type_tag": "url"}, "$value": "http://[2a02::fb]:27050"}
+    parameters = {"annotations": {"description": {"Flink Web UI": url}}}
+    assert calls == [("update_operation_parameters", {"operation_id": "op-1", "parameters": parameters})]
+    # the job goes on without the link
+    assert helper.main(["publish-web-ui", "--operation-id", "op-2", "--url", "http://h:27050"]) == 0

@@ -22,6 +22,11 @@ announce_web_ui() {{
     echo "  kubectl port-forward -n default pod/end-0 {rest_port}:{rest_port}" 1>&2
     echo "  # If your exec StatefulSet has another name/index, adjust pod/<name>." 1>&2
     echo "Then open: http://localhost:{rest_port}" 1>&2
+    # The YT UI shows the description of the operation: the address goes there as well.
+    if [ -n "${{FLYT_YT_PROXY:-}}" ] && [ -n "${{YT_OPERATION_ID:-}}" ]; then
+        "$PYTHON_BIN" -m ytsaurus_flyt.run_scripts.application.flyt_job_helper publish-web-ui \
+            --operation-id "$YT_OPERATION_ID" --url "http://${{host}}:{rest_port}" || true
+    fi
 }}
 
 # Address of this YT job for the Flink Web UI; both run modes report it.
