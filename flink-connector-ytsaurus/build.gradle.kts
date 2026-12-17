@@ -18,6 +18,7 @@ dependencies {
     implementation(project(":locks-noop"))
     api(project(":flink-connector-data-metrics"))
     implementation("com.github.ben-manes.caffeine:caffeine:3.2.4")
+    implementation(platform("io.netty:netty-bom:4.1.100.Final"))
     // Flink 2.3 provides a compatible LZ4 implementation via at.yawk.lz4.
     api("tech.ytsaurus:ytsaurus-client:1.2.12") {
         exclude(group = "org.lz4", module = "lz4-java")
