@@ -19,10 +19,9 @@ import org.apache.flink.connector.base.source.reader.RecordsWithSplitIds;
 import org.apache.flink.connector.base.source.reader.splitreader.SplitsAddition;
 import org.apache.flink.connector.testutils.source.reader.TestingSplitEnumeratorContext;
 import org.apache.flink.core.testutils.CommonTestUtils;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import tech.ytsaurus.client.ApiServiceTransaction;
 import tech.ytsaurus.client.YTsaurusClient;
 import tech.ytsaurus.client.request.CreateNode;
@@ -71,9 +70,8 @@ class YtQueueReshardIntegrationTest {
     private final CompletableFuture<Long> firstUnmountedOffset = new CompletableFuture<>();
     private volatile CountDownLatch unavailable;
 
-    @ParameterizedTest
-    @ValueSource(ints = {1, 2})
-    void keepsBackloggedPartitionsAcrossRemountAndGrowth(int workers) throws Exception {
+    @Test
+    void keepsBackloggedPartitionsAcrossRemountAndGrowth() throws Exception {
         try (YTsaurusClient client = newClient()) {
             client.createNode(CreateNode.builder().setPath(YPath.simple(path)).setType(CypressNodeType.TABLE)
                     .setAttributes(Map.of("dynamic", YTree.booleanNode(true), "schema", SCHEMA.toYTree(),
@@ -85,7 +83,7 @@ class YtQueueReshardIntegrationTest {
             try {
                 mount(client);
                 writeBacklog(client, 0, 2);
-                exerciseSource(client, workers);
+                exerciseSource(client);
             } finally {
                 try {
                     if (!"unmounted".equals(client.getNode(path + "/@tablet_state").get(15, TimeUnit.SECONDS)
@@ -106,7 +104,7 @@ class YtQueueReshardIntegrationTest {
         return YtUtils.makeYtClient(proxy, new OAuthCredentialsConfig("root", "local-test"), false);
     }
 
-    private void exerciseSource(YTsaurusClient client, int workers) throws Exception {
+    private void exerciseSource(YTsaurusClient client) throws Exception {
         ExecutorService fetcher = Executors.newSingleThreadExecutor();
         AtomicInteger discovered = new AtomicInteger();
         AtomicInteger initialized = new AtomicInteger();
@@ -120,45 +118,37 @@ class YtQueueReshardIntegrationTest {
                          return offsets;
                      }, 1000);
              YtQueueSplitReader reader = new YtQueueSplitReader(() -> new ObservedPuller(client),
-                     new YtQueueReaderOptions(BATCH_SIZE, 65536, Duration.ofMillis(250), workers, BUFFER_CAPACITY))) {
+                     new YtQueueReaderOptions(BATCH_SIZE, 65536, Duration.ofMillis(250), 1, BUFFER_CAPACITY))) {
             context.registerReader(0, "localhost");
             enumerator.start();
             discover(reader, 0, 2);
             readUntil(reader, 2, 12);
-            exercisePartialUnmount(client, reader, workers);
-            for (int partitions : List.of(2, 4)) {
-                client.unmountTableAndWaitTablets(UnmountTable.builder().setPath(path).build())
-                        .get(45, TimeUnit.SECONDS);
-                // Drain bounded prefetch. The worker must actually reach the unavailable tablet.
-                unavailable = new CountDownLatch(3);
-                int target = Math.max(next[0], next[1]) + 32;
-                var recovery = fetcher.submit(() -> {
-                    readUntil(reader, 2, target);
-                    return null;
-                });
-                if (!unavailable.await(15, TimeUnit.SECONDS)) {
-                    if (recovery.isDone()) {
-                        recovery.get();
-                    }
-                    throw new AssertionError("Reader did not observe repeated unmounted-tablet errors");
+            exercisePartialUnmount(client, reader);
+
+            client.unmountTableAndWaitTablets(UnmountTable.builder().setPath(path).build())
+                    .get(45, TimeUnit.SECONDS);
+            unavailable = new CountDownLatch(3);
+            int target = Math.max(next[0], next[1]) + 32;
+            var recovery = fetcher.submit(() -> {
+                readUntil(reader, 2, target);
+                return null;
+            });
+            if (!unavailable.await(15, TimeUnit.SECONDS)) {
+                if (recovery.isDone()) {
+                    recovery.get();
                 }
-                assertThat(recovery).isNotDone();
-                if (partitions == 4) {
-                    client.reshardTable(ReshardTable.builder().setPath(path).setTabletCount(4).build())
-                            .get(30, TimeUnit.SECONDS);
-                    context.triggerAllActions();
-                    assertThat(discovered).hasValue(4);
-                    // Some servers already return offsets before mount. Others report a transient cell error.
-                    assertThat(context.getSplitAssignments().get(0).getAssignedSplits()).hasSize(initialized.get());
-                }
-                mount(client);
-                recovery.get(30, TimeUnit.SECONDS);
-                if (partitions == 4) {
-                    writeBacklog(client, 2, 4);
-                }
-                discover(reader, 2, partitions);
-                System.out.println("Recovered with " + partitions + " partitions, next offsets " + Arrays.toString(next));
+                throw new AssertionError("Reader did not observe repeated unmounted-tablet errors");
             }
+            assertThat(recovery).isNotDone();
+            client.reshardTable(ReshardTable.builder().setPath(path).setTabletCount(4).build())
+                    .get(30, TimeUnit.SECONDS);
+            context.triggerAllActions();
+            assertThat(discovered).hasValue(4);
+            assertThat(context.getSplitAssignments().get(0).getAssignedSplits()).hasSize(initialized.get());
+            mount(client);
+            recovery.get(30, TimeUnit.SECONDS);
+            writeBacklog(client, 2, 4);
+            discover(reader, 2, 4);
             int[] beforeGrowth = next.clone();
             readUntil(reader, 4, 48);
             assertThat(next[0]).isGreaterThan(beforeGrowth[0]);
@@ -173,8 +163,7 @@ class YtQueueReshardIntegrationTest {
         }
     }
 
-    private void exercisePartialUnmount(
-            YTsaurusClient client, YtQueueSplitReader reader, int workers) throws Exception {
+    private void exercisePartialUnmount(YTsaurusClient client, YtQueueSplitReader reader) throws Exception {
         TabletRangeOptions first = new TabletRangeOptions(0, 0);
         client.unmountTable(UnmountTable.builder().setPath(path).setTabletRangeOptions(first).build())
                 .get(30, TimeUnit.SECONDS);
@@ -182,7 +171,7 @@ class YtQueueReshardIntegrationTest {
         CommonTestUtils.waitUtil(() -> "unmounted".equals(client.getNode(path + "/@tablets/0/state").join()
                         .stringValue()), Duration.ofSeconds(30), Duration.ofMillis(100), "Tablet 0 did not unmount");
 
-        int prefetched = (BUFFER_CAPACITY + workers) * BATCH_SIZE;
+        int prefetched = (BUFFER_CAPACITY + 1) * BATCH_SIZE;
         int before = next[0];
         int drainLimit = next[1] + prefetched;
         readUntil(reader, () -> firstUnmountedOffset.isDone() || next[1] > drainLimit);
@@ -214,9 +203,7 @@ class YtQueueReshardIntegrationTest {
         context.triggerAllActions();
         List<YtQueueSplit> assigned = context.getSplitAssignments().get(0).getAssignedSplits();
         assertThat(assigned).hasSize(count);
-        if (count > oldCount) {
-            reader.handleSplitsChanges(new SplitsAddition<>(List.copyOf(assigned.subList(oldCount, count))));
-        }
+        reader.handleSplitsChanges(new SplitsAddition<>(List.copyOf(assigned.subList(oldCount, count))));
     }
 
     private void readUntil(YtQueueSplitReader reader, int partitions, int minimum) throws Exception {

@@ -124,52 +124,6 @@ class YtQueueSplitEnumeratorTest {
         assertThat(enumerator.snapshotState(2).getInitializedPartitionCount()).isEqualTo(5);
     }
 
-    @Test
-    void restoresGrowthInFlightAndWaitsForSuccessfulDiscoveryBeforeAssigningPendingSplits() throws Exception {
-        TestingContext context = new TestingContext(2);
-        context.registerReader(0);
-        MutableMetadataProvider metadataProvider = new MutableMetadataProvider(metadata("queue-object", 2));
-        YtQueueSplitEnumerator enumerator = new YtQueueSplitEnumerator(
-                context, metadataProvider, (metadata, partitions) -> offsets(partitions, p -> 10L + p), 1_000);
-        enumerator.start();
-        context.triggerDiscovery();
-        context.deferOneShotCalls();
-        metadataProvider.setMetadata(metadata("queue-object", 4));
-        context.triggerDiscovery();
-        YtQueueEnumeratorState checkpoint = enumerator.snapshotState(1);
-        enumerator.close();
-        assertThat(checkpoint).isEqualTo(new YtQueueEnumeratorState(
-                "queue-object", 2, List.of(split("queue-object", 1, 11))));
-
-        TestingContext restoredContext = new TestingContext(1);
-        restoredContext.registerReader(0);
-        AtomicInteger discoveries = new AtomicInteger();
-        YtQueueSplitEnumerator restored = new YtQueueSplitEnumerator(
-                restoredContext,
-                () -> {
-                    if (discoveries.getAndIncrement() == 0) {
-                        throw new CompletionException(nestedYtError(TABLET_NOT_MOUNTED));
-                    }
-                    return metadata("queue-object", 4);
-                },
-                (metadata, partitions) -> offsets(partitions, p -> 100L + p),
-                1_000,
-                checkpoint);
-        restored.start();
-        restoredContext.triggerDiscovery();
-
-        assertThat(restoredContext.allAssignedSplits()).isEmpty();
-        assertThat(restored.snapshotState(2)).isEqualTo(checkpoint);
-
-        restoredContext.triggerDiscovery();
-        assertThat(restoredContext.allAssignedSplits()).containsExactly(
-                split("queue-object", 1, 11),
-                split("queue-object", 2, 102),
-                split("queue-object", 3, 103));
-        assertThat(restored.snapshotState(3))
-                .isEqualTo(new YtQueueEnumeratorState("queue-object", 4, List.of()));
-    }
-
     @ParameterizedTest(name = "failDiscovery={0}")
     @ValueSource(booleans = {true, false})
     void propagatesAuthenticationErrorsDuringDiscoveryAndOffsetInitialization(boolean failDiscovery) {
@@ -270,11 +224,17 @@ class YtQueueSplitEnumeratorTest {
                 2,
                 List.of(split("queue-object", 1, 15)));
         List<List<Integer>> initializedPartitionBatches = new ArrayList<>();
+        AtomicInteger discoveries = new AtomicInteger();
         TestingContext context = new TestingContext(1);
         context.registerReader(0);
         YtQueueSplitEnumerator enumerator = new YtQueueSplitEnumerator(
                 context,
-                new MutableMetadataProvider(metadata("queue-object", 4)),
+                () -> {
+                    if (discoveries.getAndIncrement() == 0) {
+                        throw new CompletionException(nestedYtError(TABLET_NOT_MOUNTED));
+                    }
+                    return metadata("queue-object", 4);
+                },
                 (metadata, partitions) -> {
                     initializedPartitionBatches.add(List.copyOf(partitions));
                     return offsets(partitions, partition -> 100L + partition);
@@ -285,11 +245,18 @@ class YtQueueSplitEnumeratorTest {
         enumerator.start();
         context.triggerDiscovery();
 
+        assertThat(context.allAssignedSplits()).isEmpty();
+        assertThat(initializedPartitionBatches).isEmpty();
+        assertThat(enumerator.snapshotState(1)).isEqualTo(restoredState);
+
+        context.triggerDiscovery();
         assertThat(initializedPartitionBatches).containsExactly(List.of(2, 3));
         assertThat(context.allAssignedSplits()).containsExactly(
                 split("queue-object", 1, 15),
                 split("queue-object", 2, 102),
                 split("queue-object", 3, 103));
+        assertThat(enumerator.snapshotState(2))
+                .isEqualTo(new YtQueueEnumeratorState("queue-object", 4, List.of()));
     }
 
     @Test
