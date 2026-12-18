@@ -48,6 +48,7 @@ import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOpti
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MAX_DATA_WEIGHT;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MAX_ROW_COUNT;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MOUNT_RETRY_DELAY;
+import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MOUNT_RETRY_TIMEOUT;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.PARTITION_DISCOVERY_INTERVAL;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.POLL_BACKOFF;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.STARTUP_MODE;
@@ -228,7 +229,8 @@ public final class YtQueueSource<T>
                     metadataProvider,
                     offsetInitializer,
                     discoveryIntervalMillis,
-                    state);
+                    state,
+                    readerOptions.getMountRetryTimeout());
         } catch (RuntimeException | Error failure) {
             closeAfterFailure(offsetInitializer, failure);
             if (metadataProvider == null) {
@@ -307,6 +309,8 @@ public final class YtQueueSource<T>
         private Duration pollBackoff = POLL_BACKOFF.defaultValue();
 
         private Duration mountRetryDelay = MOUNT_RETRY_DELAY.defaultValue();
+
+        private Duration mountRetryTimeout = MOUNT_RETRY_TIMEOUT.defaultValue();
 
         private int workerCount = ASYNC_WORKER_COUNT.defaultValue();
 
@@ -391,6 +395,13 @@ public final class YtQueueSource<T>
             return this;
         }
 
+        /** Time from the first mount error after which a failed retry stops the source. */
+        public Builder<T> mountRetryTimeout(Duration mountRetryTimeout) {
+            this.mountRetryTimeout = mountRetryTimeout;
+            this.readerOptions = null;
+            return this;
+        }
+
         public Builder<T> workerCount(int workerCount) {
             this.workerCount = workerCount;
             this.readerOptions = null;
@@ -409,6 +420,7 @@ public final class YtQueueSource<T>
             this.maxDataWeightBytes = readerOptions.getMaxDataWeightBytes();
             this.pollBackoff = readerOptions.getEmptyPollBackoff();
             this.mountRetryDelay = readerOptions.getMountRetryDelay();
+            this.mountRetryTimeout = readerOptions.getMountRetryTimeout();
             this.workerCount = readerOptions.getWorkerCount();
             this.bufferCapacity = readerOptions.getBufferCapacity();
             return this;
@@ -437,6 +449,7 @@ public final class YtQueueSource<T>
                         maxDataWeightBytes,
                         pollBackoff,
                         mountRetryDelay,
+                        mountRetryTimeout,
                         workerCount,
                         bufferCapacity);
             }

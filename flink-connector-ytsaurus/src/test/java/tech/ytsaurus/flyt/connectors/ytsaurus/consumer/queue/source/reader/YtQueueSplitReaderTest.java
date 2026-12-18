@@ -28,6 +28,8 @@ import org.apache.flink.connector.base.source.reader.splitreader.SplitsRemoval;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tech.ytsaurus.client.rows.UnversionedRow;
 import tech.ytsaurus.core.common.YTsaurusError;
 import tech.ytsaurus.core.tables.TableSchema;
@@ -382,19 +384,24 @@ class YtQueueSplitReaderTest {
 
     @Test
     @Timeout(10)
-    void retriesUnmountedTabletFromNextUnreadOffsetWithoutGapsOrDuplicates() throws Exception {
+    void resumesFromNextUnreadOffsetWithAFreshTimeoutAfterEachRemount() throws Exception {
         TableSchema schema = queueSchema();
+        Duration timeout = Duration.ofMillis(100);
         AtomicInteger calls = new AtomicInteger();
         TestingPuller puller = new TestingPuller(request -> {
             int call = calls.getAndIncrement();
-            if (call == 1 || call == 2) {
+            if (call == 1 || call == 3) {
                 return CompletableFuture.failedFuture(new CompletionException(nestedYtError(TABLET_NOT_MOUNTED)));
+            }
+            if (call == 2) {
+                return CompletableFuture.supplyAsync(() -> batch(schema, request.getOffset(), row(), row()),
+                        CompletableFuture.delayedExecutor(timeout.toMillis(), TimeUnit.MILLISECONDS));
             }
             return completedBatch(schema, request.getOffset(), row(), row());
         });
         YtQueueSplit queueSplit = split("queue-id", 0, 7);
-        YtQueueSplitReader reader = new YtQueueSplitReader(
-                () -> puller, new YtQueueReaderOptions(100, 1024, SHORT_BACKOFF, Duration.ofMillis(50), 1, 1));
+        YtQueueSplitReader reader = new YtQueueSplitReader(() -> puller,
+                new YtQueueReaderOptions(100, 1024, SHORT_BACKOFF, Duration.ofMinutes(1), timeout, 1, 1));
         readers.add(reader);
         reader.handleSplitsChanges(new SplitsAddition<>(List.of(queueSplit)));
 
@@ -410,37 +417,54 @@ class YtQueueSplitReaderTest {
         }
 
         assertThat(puller.requests.stream().limit(5).map(YtQueuePullRequest::getOffset))
-                .containsExactly(7L, 9L, 9L, 9L, 11L);
+                .containsExactly(7L, 9L, 9L, 11L, 11L);
         assertThat(offsets).containsExactly(7L, 8L, 9L, 10L, 11L, 12L);
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(longs = {50, 60_000})
     @Timeout(10)
-    void readsNewPartitionWhileExistingTabletIsUnmountedWithOneWorker() throws Exception {
+    void progressOnNewPartitionDoesNotResetUnmountedPartitionTimeout(long delayMillis) throws Exception {
         TableSchema schema = queueSchema();
+        Duration timeout = Duration.ofMillis(750);
+        Duration delay = Duration.ofMillis(delayMillis);
+        List<YTsaurusError> failures = new CopyOnWriteArrayList<>();
         CountDownLatch unmounted = new CountDownLatch(1);
         TestingPuller puller = new TestingPuller(request -> {
-            if (request.getPartitionIndex() == 0 && request.getOffset() > 7) {
+            if (request.getPartitionIndex() == 0) {
+                YTsaurusError failure = nestedYtError(TABLET_NOT_MOUNTED);
+                failures.add(failure);
                 unmounted.countDown();
-                return CompletableFuture.failedFuture(nestedYtError(TABLET_NOT_MOUNTED));
+                return CompletableFuture.failedFuture(failure);
             }
-            return completedBatch(schema, request.getOffset(), row());
+            return CompletableFuture.supplyAsync(() -> batch(schema, request.getOffset(), row()),
+                    CompletableFuture.delayedExecutor(10, TimeUnit.MILLISECONDS));
         });
         YtQueueSplit existing = split("queue-id", 0, 7);
         YtQueueSplit added = split("queue-id", 1, 0);
-        YtQueueSplitReader reader = reader(() -> puller, SHORT_BACKOFF, 1, 2);
+        YtQueueSplitReader reader = new YtQueueSplitReader(() -> puller,
+                new YtQueueReaderOptions(100, 1024, SHORT_BACKOFF, delay, timeout, 1, 2));
+        readers.add(reader);
         reader.handleSplitsChanges(new SplitsAddition<>(List.of(existing)));
-        RecordsWithSplitIds<YtQueueRawRecord> first = reader.fetch();
-        assertThat(first.nextSplit()).isEqualTo(existing.splitId());
-        assertThat(first.nextRecordFromSplit().getOffset()).isEqualTo(7);
         assertThat(unmounted.await(ASYNC_TIMEOUT_SECONDS, TimeUnit.SECONDS)).isTrue();
 
         reader.handleSplitsChanges(new SplitsAddition<>(List.of(added)));
 
-        for (long offset = 0; offset < 3; offset++) {
-            RecordsWithSplitIds<YtQueueRawRecord> records = reader.fetch();
-            assertThat(records.nextSplit()).isEqualTo(added.splitId());
-            assertThat(records.nextRecordFromSplit().getOffset()).isEqualTo(offset);
+        List<Long> offsets = new ArrayList<>();
+        assertThatThrownBy(() -> {
+            while (true) {
+                RecordsWithSplitIds<YtQueueRawRecord> records = reader.fetch();
+                assertThat(records.nextSplit()).isEqualTo(added.splitId());
+                offsets.add(records.nextRecordFromSplit().getOffset());
+            }
+        }).isInstanceOf(IOException.class)
+                .hasMessageContaining("Timed out").hasMessageContaining("partition 0").hasMessageContaining("offset 7")
+                .hasCauseReference(failures.get(failures.size() - 1));
+        assertThat(offsets).startsWith(0L, 1L, 2L);
+        if (delay.compareTo(timeout) > 0) {
+            assertThat(failures).hasSize(2);
+        } else {
+            assertThat(failures).hasSizeGreaterThan(1);
         }
     }
 

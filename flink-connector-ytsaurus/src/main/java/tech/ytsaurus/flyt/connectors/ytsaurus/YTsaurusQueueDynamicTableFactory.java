@@ -61,6 +61,7 @@ import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOpti
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MAX_DATA_WEIGHT;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MAX_ROW_COUNT;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MOUNT_RETRY_DELAY;
+import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MOUNT_RETRY_TIMEOUT;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.PARTITION_DISCOVERY_INTERVAL;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.POLL_BACKOFF;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.READ_MODE;
@@ -95,6 +96,7 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
             MAX_DATA_WEIGHT,
             POLL_BACKOFF,
             MOUNT_RETRY_DELAY,
+            MOUNT_RETRY_TIMEOUT,
             ASYNC_WORKER_COUNT,
             ASYNC_BUFFER_CAPACITY,
             PARTITION_DISCOVERY_INTERVAL,
@@ -351,6 +353,7 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
                     options.get(MAX_DATA_WEIGHT).getBytes(),
                     options.get(POLL_BACKOFF),
                     options.get(MOUNT_RETRY_DELAY),
+                    options.get(MOUNT_RETRY_TIMEOUT),
                     options.get(ASYNC_WORKER_COUNT),
                     options.get(ASYNC_BUFFER_CAPACITY));
         } catch (IllegalArgumentException e) {

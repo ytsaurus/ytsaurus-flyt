@@ -61,6 +61,8 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
 
     private final long mountRetryNanos;
 
+    private final long mountRetryTimeoutNanos;
+
     private final YtQueueTrimmedOffsetPolicy trimmedOffsetPolicy;
 
     private final int configuredWorkerCount;
@@ -107,6 +109,7 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
         this.maxDataWeightBytes = options.getMaxDataWeightBytes();
         this.emptyPollBackoffNanos = options.getEmptyPollBackoff().toNanos();
         this.mountRetryNanos = options.getMountRetryDelay().toNanos();
+        this.mountRetryTimeoutNanos = options.getMountRetryTimeout().toNanos();
         this.trimmedOffsetPolicy = trimmedOffsetPolicy;
         this.configuredWorkerCount = options.getWorkerCount();
         this.readBuffer = new LinkedBlockingQueue<>(options.getBufferCapacity());
@@ -115,12 +118,14 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
                 YtQueueSplitReader::createWorkerThread);
         log.info(
                 "Opened YT queue split reader with max row count {}, max data weight {} bytes, "
-                        + "empty poll backoff {}, mount retry delay {}, {} workers, buffer capacity {}, "
+                        + "empty poll backoff {}, mount retry delay {}, mount retry timeout {}, "
+                        + "{} workers, buffer capacity {}, "
                         + "and trimmed offset policy {}",
                 options.getMaxRows(),
                 options.getMaxDataWeightBytes(),
                 options.getEmptyPollBackoff(),
                 options.getMountRetryDelay(),
+                options.getMountRetryTimeout(),
                 configuredWorkerCount,
                 options.getBufferCapacity(),
                 trimmedOffsetPolicy);
@@ -468,18 +473,25 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
         return records.build();
     }
 
-    private void retryAfterUnmount(SplitCursor cursor) {
+    private void retryAfterUnmount(SplitCursor cursor, Throwable failure) {
         synchronized (stateMonitor) {
-            if (splits.get(cursor.split.splitId()) != cursor) {
+            if (closed.get() || splits.get(cursor.split.splitId()) != cursor) {
                 return;
             }
-            if (!cursor.waitingForMount) {
+            long now = System.nanoTime();
+            if (cursor.firstUnmountNanos == null) {
                 log.warn("Waiting for YT queue partition {} to mount at offset {}",
                         cursor.split.getPartitionIndex(), cursor.nextFetchOffset);
-                cursor.waitingForMount = true;
+                cursor.firstUnmountNanos = now;
             }
-            cursor.nextPollNanos = System.nanoTime() + mountRetryNanos;
+            long remainingNanos = mountRetryTimeoutNanos - (now - cursor.firstUnmountNanos);
             cursor.inFlight = false;
+            if (remainingNanos <= 0) {
+                registerWorkerFailure(new IOException("Timed out waiting for YT queue partition "
+                        + cursor.split.getPartitionIndex() + " to mount at offset " + cursor.nextFetchOffset, failure));
+                return;
+            }
+            cursor.nextPollNanos = now + Math.min(mountRetryNanos, remainingNanos);
             stateMonitor.notifyAll();
         }
     }
@@ -642,15 +654,15 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
                             releaseInFlight(cursor);
                             return;
                         }
-                        if (cursor.waitingForMount) {
+                        if (cursor.firstUnmountNanos != null) {
                             log.info("Resumed YT queue partition {} at offset {}",
                                     request.getPartitionIndex(), request.getOffset());
-                            cursor.waitingForMount = false;
+                            cursor.firstUnmountNanos = null;
                         }
                         handleBatch(cursor, request, batch);
                     } catch (Throwable failure) {
                         if (YtQueueErrors.isTabletNotMounted(failure)) {
-                            retryAfterUnmount(cursor);
+                            retryAfterUnmount(cursor, failure);
                             continue;
                         }
                         releaseInFlight(cursor);
@@ -758,7 +770,8 @@ public final class YtQueueSplitReader implements SplitReader<YtQueueRawRecord, Y
 
         private boolean inFlight;
 
-        private boolean waitingForMount;
+        @Nullable
+        private Long firstUnmountNanos;
 
         private SplitCursor(YtQueueSplit split) {
             this.split = split;

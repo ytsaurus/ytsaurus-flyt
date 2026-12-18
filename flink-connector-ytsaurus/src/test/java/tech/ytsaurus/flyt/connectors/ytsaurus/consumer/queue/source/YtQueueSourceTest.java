@@ -52,6 +52,7 @@ import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOpti
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MAX_DATA_WEIGHT;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MAX_ROW_COUNT;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MOUNT_RETRY_DELAY;
+import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MOUNT_RETRY_TIMEOUT;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.POLL_BACKOFF;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueTestFixtures.split;
 
@@ -71,14 +72,14 @@ class YtQueueSourceTest {
                 .isInstanceOf(YtQueueEnumeratorStateSerializer.class);
         assertThat(restored).extracting("trimmedOffsetPolicy")
                 .isEqualTo(YtQueueTrimmedOffsetPolicy.FAIL);
-        assertReaderOptions(
-                restored,
+        assertReaderOptions(restored, new YtQueueReaderOptions(
                 MAX_ROW_COUNT.defaultValue(),
                 MAX_DATA_WEIGHT.defaultValue().getBytes(),
                 POLL_BACKOFF.defaultValue(),
                 MOUNT_RETRY_DELAY.defaultValue(),
+                MOUNT_RETRY_TIMEOUT.defaultValue(),
                 ASYNC_WORKER_COUNT.defaultValue(),
-                ASYNC_BUFFER_CAPACITY.defaultValue());
+                ASYNC_BUFFER_CAPACITY.defaultValue()));
     }
 
     @Test
@@ -286,8 +287,8 @@ class YtQueueSourceTest {
 
     @Test
     void delegatesReaderOptionsAndSurvivesFlinkSerialization() throws Exception {
-        YtQueueReaderOptions readerOptions =
-                new YtQueueReaderOptions(101, 2048, Duration.ofSeconds(2), Duration.ofMillis(750), 3, 5);
+        YtQueueReaderOptions readerOptions = new YtQueueReaderOptions(
+                101, 2048, Duration.ofSeconds(2), Duration.ofMillis(750), Duration.ofSeconds(30), 3, 5);
         YtQueueSource<String> source = sourceBuilder()
                 .readerOptions(readerOptions)
                 .build();
@@ -296,44 +297,28 @@ class YtQueueSourceTest {
                 source,
                 getClass().getClassLoader());
 
-        assertReaderOptions(restored, 101, 2048, Duration.ofSeconds(2), Duration.ofMillis(750), 3, 5);
+        assertReaderOptions(restored, readerOptions);
     }
 
     @Test
-    void appliesMountRetryDelayAndReaderOptionsInCallOrder() {
+    void appliesMountRetrySettingsAndReaderOptionsInCallOrder() {
         Duration poll = Duration.ofMillis(80);
         Duration retry = Duration.ofMillis(350);
-        YtQueueReaderOptions options = new YtQueueReaderOptions(25, 4096, poll, retry, 2, 4);
-        Duration override = Duration.ofSeconds(3);
+        Duration timeout = Duration.ofSeconds(30);
+        YtQueueReaderOptions options = new YtQueueReaderOptions(25, 4096, poll, retry, timeout, 2, 4);
+        Duration override = Duration.ofMillis(120);
 
         assertReaderOptions(sourceBuilder().readerOptions(options).mountRetryDelay(override).build(),
-                25, 4096, poll, override, 2, 4);
-        assertReaderOptions(sourceBuilder().mountRetryDelay(override).readerOptions(options).workerCount(5).build(),
-                25, 4096, poll, retry, 5, 4);
+                new YtQueueReaderOptions(25, 4096, poll, override, timeout, 2, 4));
+        assertReaderOptions(sourceBuilder().readerOptions(options).mountRetryTimeout(override).build(),
+                new YtQueueReaderOptions(25, 4096, poll, retry, override, 2, 4));
+        assertReaderOptions(sourceBuilder().mountRetryDelay(override).mountRetryTimeout(override)
+                        .readerOptions(options).workerCount(5).build(),
+                new YtQueueReaderOptions(25, 4096, poll, retry, timeout, 5, 4));
     }
 
-    private static void assertReaderOptions(
-            YtQueueSource<?> source,
-            int maxRows,
-            long maxDataWeightBytes,
-            Duration emptyPollBackoff,
-            Duration mountRetryDelay,
-            int workerCount,
-            int bufferCapacity) {
-        assertThat(source).extracting(
-                        "readerOptions.maxRows",
-                        "readerOptions.maxDataWeightBytes",
-                        "readerOptions.emptyPollBackoff",
-                        "readerOptions.mountRetryDelay",
-                        "readerOptions.workerCount",
-                        "readerOptions.bufferCapacity")
-                .containsExactly(
-                        maxRows,
-                        maxDataWeightBytes,
-                        emptyPollBackoff,
-                        mountRetryDelay,
-                        workerCount,
-                        bufferCapacity);
+    private static void assertReaderOptions(YtQueueSource<?> source, YtQueueReaderOptions expected) {
+        assertThat(source).extracting("readerOptions").usingRecursiveComparison().isEqualTo(expected);
     }
 
     @Test

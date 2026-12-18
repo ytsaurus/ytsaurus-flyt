@@ -7,6 +7,7 @@ import java.util.Objects;
 import lombok.Getter;
 
 import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MOUNT_RETRY_DELAY;
+import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MOUNT_RETRY_TIMEOUT;
 
 @Getter
 public final class YtQueueReaderOptions implements Serializable {
@@ -20,6 +21,8 @@ public final class YtQueueReaderOptions implements Serializable {
 
     private final Duration mountRetryDelay;
 
+    private final Duration mountRetryTimeout;
+
     private final int workerCount;
 
     private final int bufferCapacity;
@@ -31,7 +34,7 @@ public final class YtQueueReaderOptions implements Serializable {
             int workerCount,
             int bufferCapacity) {
         this(maxRows, maxDataWeightBytes, emptyPollBackoff, MOUNT_RETRY_DELAY.defaultValue(),
-                workerCount, bufferCapacity);
+                MOUNT_RETRY_TIMEOUT.defaultValue(), workerCount, bufferCapacity);
     }
 
     public YtQueueReaderOptions(
@@ -39,6 +42,7 @@ public final class YtQueueReaderOptions implements Serializable {
             long maxDataWeightBytes,
             Duration emptyPollBackoff,
             Duration mountRetryDelay,
+            Duration mountRetryTimeout,
             int workerCount,
             int bufferCapacity) {
         if (maxRows <= 0) {
@@ -49,6 +53,7 @@ public final class YtQueueReaderOptions implements Serializable {
         }
         this.emptyPollBackoff = requirePositiveDuration(emptyPollBackoff, "emptyPollBackoff");
         this.mountRetryDelay = requirePositiveDuration(mountRetryDelay, "mountRetryDelay");
+        this.mountRetryTimeout = requirePositiveDuration(mountRetryTimeout, "mountRetryTimeout");
         if (workerCount <= 0) {
             throw new IllegalArgumentException("workerCount must be positive");
         }
