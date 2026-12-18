@@ -1,12 +1,15 @@
 package tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator;
 
 import java.io.IOException;
+import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.IntToLongFunction;
@@ -18,6 +21,9 @@ import org.apache.flink.api.connector.source.SplitEnumeratorContext;
 import org.apache.flink.api.connector.source.SplitsAssignment;
 import org.apache.flink.metrics.groups.SplitEnumeratorMetricGroup;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import tech.ytsaurus.core.common.YTsaurusErrorCode;
 
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator.initializer.YtQueueOffsetInitializer;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator.metadata.YtQueueMetadata;
@@ -28,9 +34,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueTestFixtures.metadata;
+import static tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueTestFixtures.nestedYtError;
 import static tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueTestFixtures.split;
 
 class YtQueueSplitEnumeratorTest {
+    private static final int TABLET_NOT_MOUNTED = 1702;
+
     @Test
     void discoversAndAssignsOneSplitPerPartitionAndSupportsGrowth() throws Exception {
         MutableMetadataProvider metadataProvider = new MutableMetadataProvider(
@@ -69,6 +78,116 @@ class YtQueueSplitEnumeratorTest {
         assertThat(checkpoint.getQueueObjectId()).isEqualTo("queue-object");
         assertThat(checkpoint.getInitializedPartitionCount()).isEqualTo(5);
         assertThat(checkpoint.getUnassignedSplits()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {TABLET_NOT_MOUNTED, 2203})
+    void retriesUninitializedPartitionsOnNextDiscoveryAfterUnmountAndFurtherGrowth(int code) {
+        TestingContext context = new TestingContext(1);
+        context.registerReader(0);
+        MutableMetadataProvider metadataProvider = new MutableMetadataProvider(metadata("queue-object", 2));
+        List<List<Integer>> attempts = new ArrayList<>();
+        YtQueueSplitEnumerator enumerator = new YtQueueSplitEnumerator(
+                context,
+                metadataProvider,
+                (metadata, partitions) -> {
+                    attempts.add(List.copyOf(partitions));
+                    if (metadata.getPartitionCount() == 4) {
+                        throw new CompletionException(nestedYtError(code));
+                    }
+                    return offsets(partitions, partition -> 100L + partition);
+                },
+                1_000);
+        enumerator.start();
+        context.triggerDiscovery();
+
+        context.deferOneShotCalls();
+        metadataProvider.setMetadata(metadata("queue-object", 4));
+        context.triggerDiscovery();
+        metadataProvider.setMetadata(metadata("queue-object", 5));
+        context.triggerDiscovery();
+        context.runDeferredCalls();
+
+        assertThat(attempts).containsExactly(List.of(0, 1), List.of(2, 3));
+        assertThat(enumerator.snapshotState(1))
+                .isEqualTo(new YtQueueEnumeratorState("queue-object", 2, List.of()));
+        assertThat(context.allAssignedSplits()).containsExactly(
+                split("queue-object", 0, 100),
+                split("queue-object", 1, 101));
+
+        context.clearAssignments();
+        context.triggerDiscovery();
+        assertThat(attempts).containsExactly(List.of(0, 1), List.of(2, 3), List.of(2, 3, 4));
+        context.triggerDiscovery();
+        assertThat(context.allAssignedSplits()).containsExactly(
+                split("queue-object", 2, 102),
+                split("queue-object", 3, 103),
+                split("queue-object", 4, 104));
+        assertThat(enumerator.snapshotState(2).getInitializedPartitionCount()).isEqualTo(5);
+    }
+
+    @Test
+    void timesOutOnlyOnRepeatedOffsetFailuresAndResetsAfterSuccess() throws Exception {
+        TestingContext context = new TestingContext(1);
+        context.registerReader(0);
+        MutableMetadataProvider metadataProvider = new MutableMetadataProvider(metadata("queue-object", 2));
+        ArrayDeque<CompletionException> failures = new ArrayDeque<>();
+        try (YtQueueSplitEnumerator enumerator = new YtQueueSplitEnumerator(
+                context, metadataProvider, (metadata, partitions) -> {
+                    if (!failures.isEmpty()) {
+                        throw failures.remove();
+                    }
+                    return offsets(partitions, partition -> 100L + partition);
+                }, 60_000, YtQueueEnumeratorState.empty(), Duration.ofNanos(1))) {
+            enumerator.start();
+            failures.add(new CompletionException(nestedYtError(TABLET_NOT_MOUNTED)));
+            context.triggerDiscovery();
+            assertThat(context.allAssignedSplits()).isEmpty();
+            context.triggerDiscovery();
+            assertThat(context.allAssignedSplits()).containsExactly(
+                    split("queue-object", 0, 100), split("queue-object", 1, 101));
+
+            context.clearAssignments();
+            metadataProvider.setMetadata(metadata("queue-object", 4));
+            failures.add(new CompletionException(nestedYtError(TABLET_NOT_MOUNTED)));
+            context.triggerDiscovery();
+            YtQueueEnumeratorState state = enumerator.snapshotState(1);
+            assertThat(state.getInitializedPartitionCount()).isEqualTo(2);
+
+            CompletionException currentFailure = new CompletionException(nestedYtError(2203));
+            failures.add(currentFailure);
+            assertThatThrownBy(context::triggerDiscovery)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Timed out initializing YT queue offsets for partitions 2..3")
+                    .hasCause(currentFailure);
+            assertThat(context.allAssignedSplits()).isEmpty();
+            assertThat(enumerator.snapshotState(2)).isEqualTo(state);
+        }
+    }
+
+    @ParameterizedTest(name = "failDiscovery={0}")
+    @ValueSource(booleans = {true, false})
+    void propagatesAuthenticationErrorsDuringDiscoveryAndOffsetInitialization(boolean failDiscovery) {
+        TestingContext context = new TestingContext(1);
+        CompletionException failure = new CompletionException(
+                nestedYtError(YTsaurusErrorCode.AuthenticationError.getCode()));
+        YtQueueSplitEnumerator enumerator = new YtQueueSplitEnumerator(
+                context,
+                () -> {
+                    if (failDiscovery) {
+                        throw failure;
+                    }
+                    return metadata("queue-object", 1);
+                },
+                (metadata, partitions) -> {
+                    throw failure;
+                },
+                1_000);
+        enumerator.start();
+
+        assertThatThrownBy(context::triggerDiscovery)
+                .isInstanceOf(RuntimeException.class)
+                .hasCause(failure);
     }
 
     @Test
@@ -166,6 +285,8 @@ class YtQueueSplitEnumeratorTest {
                 split("queue-object", 1, 15),
                 split("queue-object", 2, 102),
                 split("queue-object", 3, 103));
+        assertThat(enumerator.snapshotState(1))
+                .isEqualTo(new YtQueueEnumeratorState("queue-object", 4, List.of()));
     }
 
     @Test
