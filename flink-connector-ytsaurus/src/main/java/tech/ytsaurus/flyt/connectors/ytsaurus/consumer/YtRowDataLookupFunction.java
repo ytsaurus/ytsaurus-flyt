@@ -6,17 +6,14 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -32,15 +29,17 @@ import org.apache.flink.formats.common.TimestampFormat;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.functions.FunctionContext;
-import org.apache.flink.table.functions.LookupFunction;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.RowType;
+import org.apache.flink.util.concurrent.ExecutorThreadFactory;
 import org.apache.flink.util.concurrent.ExponentialBackoffRetryStrategy;
+import org.apache.flink.util.concurrent.FutureUtils;
 import org.apache.flink.util.concurrent.RetryStrategy;
+import org.apache.flink.util.concurrent.ScheduledExecutorServiceAdapter;
 import tech.ytsaurus.client.YTsaurusClient;
 import tech.ytsaurus.client.request.LookupRowsRequest;
 import tech.ytsaurus.client.request.SelectRowsRequest;
-import tech.ytsaurus.core.common.YTsaurusError;
+import tech.ytsaurus.client.rows.UnversionedRowset;
 import tech.ytsaurus.core.tables.TableSchema;
 import tech.ytsaurus.flyt.connectors.ytsaurus.YtConnectorInfo;
 import tech.ytsaurus.flyt.formats.yson.adapter.YTreeNodeDeserializationSchema;
@@ -63,11 +62,11 @@ import tech.ytsaurus.flyt.connectors.ytsaurus.utils.YtUtils;
 import static org.apache.flink.util.Preconditions.checkNotNull;
 
 @Slf4j
-public class YtRowDataLookupFunction extends LookupFunction {
+public class YtRowDataLookupFunction extends AbstractYtRowDataLookupFunction {
 
     private static final RetryStrategy DEFAULT_RETRY_STRATEGY = new ExponentialBackoffRetryStrategy(
-            5,
-            Duration.of(10, ChronoUnit.SECONDS),
+            4,
+            Duration.of(20, ChronoUnit.SECONDS),
             Duration.of(2, ChronoUnit.MINUTES)
     );
 
@@ -103,7 +102,7 @@ public class YtRowDataLookupFunction extends LookupFunction {
 
     private transient RowDataToYtListConverters.RowDataToYtMapConverter externalConverter;
 
-    private transient ExecutorService executors;
+    private transient ScheduledExecutorService retryScheduler;
 
     private transient List<ComplexYtPath> partitions;
 
@@ -189,9 +188,9 @@ public class YtRowDataLookupFunction extends LookupFunction {
         }
         schema = TableSchema.fromYTree(YTreeTextSerializer.deserialize(ysonSchemaString)).toLookup();
         externalConverter = createKeyExternalConverter();
-        client = YtUtils.makeYtClient(path, credentialsConfig, useTls);
+        client = createClient();
+        retryScheduler = Executors.newSingleThreadScheduledExecutor(new ExecutorThreadFactory("yt-lookup-retry"));
         if (path.isPartitioned()) {
-            executors = Executors.newCachedThreadPool();
             partitions = scanPartitions();
         }
 
@@ -243,44 +242,36 @@ public class YtRowDataLookupFunction extends LookupFunction {
                 .collect(Collectors.toList());
     }
 
-    @SneakyThrows
+    protected YTsaurusClient createClient() {
+        return YtUtils.makeYtClient(path, credentialsConfig, useTls);
+    }
+
+    protected RetryStrategy retryStrategy() {
+        return DEFAULT_RETRY_STRATEGY;
+    }
+
     @Override
-    public Collection<RowData> lookup(RowData keyRow) {
+    public CompletableFuture<Collection<RowData>> lookupAsync(RowData keyRow) {
         if (path.isPartitioned()) {
             return lookupFromPartitions(keyRow);
         }
         return lookupFromTable(keyRow, path.getFullPath());
     }
 
-    private List<RowData> lookupFromPartitions(RowData keyRow) throws Exception {
-        final AtomicBoolean hasError = new AtomicBoolean();
-        final AtomicReference<Exception> error = null;
+    private CompletableFuture<Collection<RowData>> lookupFromPartitions(RowData keyRow) {
+        List<CompletableFuture<Collection<RowData>>> futures = partitions.stream()
+                .map(partition -> lookupFromTable(keyRow, partition.getFullPath()))
+                .collect(Collectors.toList());
+        return CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                .orTimeout(5, TimeUnit.MINUTES)
+                .thenApply(ignored -> mergePartitionResults(futures));
+    }
 
-//            fork join
-        final CompletableFuture<Collection<RowData>>[] futures = new CompletableFuture[partitions.size()];
-        for (int i = 0; i < partitions.size(); i++) {
-            final ComplexYtPath partition = partitions.get(i);
-            final CompletableFuture future = CompletableFuture.supplyAsync(() -> {
-                try {
-                    return lookupFromTable(keyRow, partition.getFullPath());
-                } catch (Exception e) {
-                    hasError.set(true);
-                    error.set(e);
-                }
-                return Collections.emptyList();
-            });
-            futures[i] = future;
-        }
-
-        CompletableFuture.allOf(futures).orTimeout(5, TimeUnit.MINUTES).join();
-        if (hasError.get()) {
-            throw error.get();
-        }
-
+    private Collection<RowData> mergePartitionResults(List<CompletableFuture<Collection<RowData>>> futures) {
         int resultPartitionIndex = -1;
         List<RowData> result = new ArrayList<>();
-        for (int i = 0; i < futures.length; i++) {
-            Collection<RowData> res = futures[i].get();
+        for (int i = 0; i < futures.size(); i++) {
+            Collection<RowData> res = futures.get(i).join();
             if (!res.isEmpty()) {
                 if (resultPartitionIndex != -1) {
                     throw new RuntimeException(String.format("Duplicate key in different partitions: %s and %s",
@@ -293,49 +284,47 @@ public class YtRowDataLookupFunction extends LookupFunction {
         return result;
     }
 
-    private Collection<RowData> lookupFromTable(RowData keyRow, String fullTablePath) throws InterruptedException {
-        RetryStrategy backoffRetryStrategy = DEFAULT_RETRY_STRATEGY;
-        while (backoffRetryStrategy.getNumRemainingRetries() > 0) {
-            try {
-                List<YTreeMapNode> rows;
-                switch (lookupMethod) {
-                    case LOOKUP:
-                        final LookupRowsRequest.Builder lookupRequest = makeLookupRequest(keyRow, fullTablePath);
-                        rows = client.lookupRows(lookupRequest.build()).join().getYTreeRows();
-                        break;
-                    case SELECT:
-                        SelectRowsRequest selectRequest = makeSelectRowsRequest(keyRow, fullTablePath);
-                        rows = client.selectRows(selectRequest).join().getYTreeRows();
-                        break;
-                    default:
-                        throw new IllegalArgumentException("Unknown lookup method: " + lookupMethod);
-                }
+    private CompletableFuture<Collection<RowData>> lookupFromTable(RowData keyRow, String fullTablePath) {
+        return FutureUtils.retryWithDelay(
+                () -> requestRows(keyRow, fullTablePath),
+                retryStrategy(),
+                error -> isRetriable(error, fullTablePath),
+                new ScheduledExecutorServiceAdapter(retryScheduler));
+    }
 
-                final Collection<RowData> res = new ArrayList<>();
-                for (YTreeMapNode row : rows) {
-                    final RowData rowData = deserializeFunction.apply(row);
-                    res.add(rowData);
-                }
-                return res;
-            } catch (Exception e) {
-                log.error("Unable to lookup data from {}.", fullTablePath, e);
-                if (failOnUnavailable
-                        && e.getCause() instanceof YTsaurusError
-                        && ((YTsaurusError) e.getCause()).isUnrecoverable()
-                        && !YtClusterUtils.isAvailable(
-                        path.getClusterName().toUpperCase(Locale.ROOT), useTls)) {
-                    throw e;
-                }
-                backoffRetryStrategy = backoffRetryStrategy.getNextRetryStrategy();
-                if (backoffRetryStrategy.getNumRemainingRetries() == 0) {
-                    log.error("Unable to retry lookup '{}' for table {}", keyRow, fullTablePath, e);
-                    throw e;
-                }
-                Thread.sleep(backoffRetryStrategy.getRetryDelay().toMillis());
-                log.info("Start retry lookup {} for table {}", keyRow, fullTablePath);
+    private CompletableFuture<Collection<RowData>> requestRows(RowData keyRow, String fullTablePath) {
+        // A retry runs on the scheduler, which would swallow a thrown exception and never complete the lookup.
+        try {
+            CompletableFuture<UnversionedRowset> rows;
+            switch (lookupMethod) {
+                case LOOKUP:
+                    rows = client.lookupRows(makeLookupRequest(keyRow, fullTablePath).build());
+                    break;
+                case SELECT:
+                    rows = client.selectRows(makeSelectRowsRequest(keyRow, fullTablePath));
+                    break;
+                default:
+                    throw new IllegalArgumentException("Unknown lookup method: " + lookupMethod);
             }
+            return rows.thenApply(this::deserialize);
+        } catch (RuntimeException e) {
+            return FutureUtils.completedExceptionally(e);
         }
-        return Collections.emptyList();
+    }
+
+    private Collection<RowData> deserialize(UnversionedRowset rowset) {
+        final Collection<RowData> res = new ArrayList<>();
+        for (YTreeMapNode row : rowset.getYTreeRows()) {
+            res.add(deserializeFunction.apply(row));
+        }
+        return res;
+    }
+
+    private boolean isRetriable(Throwable error, String fullTablePath) {
+        log.error("Unable to lookup data from {}.", fullTablePath, error);
+        return !(failOnUnavailable
+                && isUnrecoverableYtError(error)
+                && !YtClusterUtils.isAvailable(path.getClusterName().toUpperCase(Locale.ROOT), useTls));
     }
 
     private LookupRowsRequest.Builder makeLookupRequest(RowData keyRow, String fullTablePath) {
@@ -370,19 +359,14 @@ public class YtRowDataLookupFunction extends LookupFunction {
 
     @Override
     public void close() {
+        if (retryScheduler != null) {
+            retryScheduler.shutdownNow();
+        }
         if (client != null) {
             try {
                 client.close();
             } catch (Exception e) {
                 log.error("Unable to close YT client");
-            }
-        }
-        if (executors != null) {
-            executors.shutdown();
-            try {
-                executors.awaitTermination(10, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                //ignore
             }
         }
     }
