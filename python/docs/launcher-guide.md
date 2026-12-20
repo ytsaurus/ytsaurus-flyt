@@ -53,9 +53,8 @@ The service field `version` (1 today) is there for incompatible changes of the d
 | `FLYT_CLUSTER_MODE` | `minicluster` or `application` |
 | `FLYT_SIDECAR_COMMAND` | the sidecar's command line, may be empty |
 | `FLYT_DISCOVERY_TIMEOUT` | seconds, an integer |
-| `FLYT_FLINK_OPTIONS` | JSON, a flat mapping of strings: the Flink options the launcher takes as given, e.g. the environment's |
+| `FLYT_FLINK_OPTIONS` | JSON, a flat mapping of strings: the Flink options of the run, e.g. the environment's with those of one query over them |
 | `FLYT_ROLE` | `jobmanager` or `taskmanager`, as the task is named; unset in `minicluster` mode |
-| `FLYT_FLINK_CONF` | optional JSON of Flink options that go over `FLYT_FLINK_OPTIONS`, e.g. those of one query; nested or flat keys |
 | `FLYT_SQUASHFS_LAYERS` | the layers that travel as files, see above |
 | `FLYT_PYTHON_VERSION` | `runtime_python_version`, when set; read with `pre_built_layer_paths`: the jobs run `/usr/bin/python<version>` unless `extra_environment` sets `PYTHON_BIN` |
 | `FLYT_YT_PROXY` | the YT HTTP proxy as the jobs reach it. `application` mode needs it for JobManager discovery; in both modes the job puts the address of the Flink Web UI into the operation's description (`runtime_parameters/annotations/description`, key `Flink Web UI`) when it is set |
@@ -90,8 +89,7 @@ arguments. It runs in the directory `python` of the sandbox, so a file of the op
   that lost its process (the memory limit, a killed JVM) exits with another code and YT restarts it within
   `max_failed_job_count`. YT applies the option only with `enable_job_fails_tolerance` set in
   `//sys/controller_agents/config`; without it a failed script is re-run until `max_failed_job_count` as well.
-- Resources come from the Flink options of the run, that is `FLYT_FLINK_OPTIONS` with the options of `FLYT_FLINK_CONF`
-  over them:
+- Resources come from the Flink options of the run, that is `FLYT_FLINK_OPTIONS`:
 
 | Task | `cpu_limit` | `memory_limit` | `job_count` |
 |---|---|---|---|

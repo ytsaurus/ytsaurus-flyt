@@ -5,8 +5,7 @@ comes from the environment, set by whatever built the operation, flyt or another
 
 * ``FLYT_COMMAND``, ``FLYT_SERVICE_NAME``, ``FLYT_CLUSTER_MODE``, ``FLYT_SIDECAR_COMMAND``,
   ``FLYT_DISCOVERY_TIMEOUT`` and ``FLYT_FLINK_OPTIONS`` (JSON): :func:`job_environment`;
-* ``FLYT_ROLE``: ``jobmanager`` or ``taskmanager`` in application mode, unset for the MiniCluster job;
-* ``FLYT_FLINK_CONF``: optional JSON of Flink options that go over the job's own, e.g. those of one query.
+* ``FLYT_ROLE``: ``jobmanager`` or ``taskmanager`` in application mode, unset for the MiniCluster job.
 
 Runs with the layer's packages only: no YTsaurus client.
 """
@@ -22,7 +21,6 @@ from ytsaurus_flyt.application import application_cluster
 from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.flink_conf import (
     FlinkConfigError,
-    flatten_flink_config,
     flink_config_warnings,
     render_flink_config_yaml,
 )
@@ -36,7 +34,6 @@ SIDECAR_COMMAND_ENV = "FLYT_SIDECAR_COMMAND"
 DISCOVERY_TIMEOUT_ENV = "FLYT_DISCOVERY_TIMEOUT"
 FLINK_OPTIONS_ENV = "FLYT_FLINK_OPTIONS"
 FLYT_ROLE_ENV = "FLYT_ROLE"
-FLINK_CONF_ENV = "FLYT_FLINK_CONF"
 RUN_SCRIPT_FILENAME = "flyt_job.sh"
 
 
@@ -65,15 +62,10 @@ def _config(environment: Mapping[str, str]) -> FlytConfig:
 def job_flink_config(environment: Mapping[str, str]) -> str:
     """The Flink ``config.yaml`` of the job that ``environment`` describes."""
     config = _config(environment)
-    try:
-        run_options = flatten_flink_config(json.loads(environment.get(FLINK_CONF_ENV) or "{}"))
-    except (ValueError, AttributeError) as e:
-        raise FlinkConfigError(f"{FLINK_CONF_ENV} is not a JSON object of Flink options: {e}") from e
-    flink_options = {**json.loads(environment[FLINK_OPTIONS_ENV]), **run_options}
-    if run_options:
-        # Only for a run that adds options: the launcher has reported the warnings of the job's own.
-        for warning in flink_config_warnings(config, flink_options):
-            print(f"Flink configuration: {warning}", file=sys.stderr)
+    flink_options = json.loads(environment[FLINK_OPTIONS_ENV])
+    # A launcher without flyt reports no warnings, so the job always does.
+    for warning in flink_config_warnings(config, flink_options):
+        print(f"Flink configuration: {warning}", file=sys.stderr)
     cluster = application_cluster if config.is_application_cluster else minicluster
     props = dict(cluster(flink_options).flink_config)
     # Only the job knows its interpreter: a bundled CPython lives in the sandbox.
