@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import posixpath
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
@@ -13,7 +12,7 @@ from yt.wrapper.spec_builders import VanillaSpecBuilder
 from ytsaurus_flyt.application import ApplicationCluster, application_cluster
 from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.flink_conf import flink_config_warnings, user_flink_config
-from ytsaurus_flyt.job import FLYT_JOB_ENV, FLYT_ROLE_ENV, job_description
+from ytsaurus_flyt.job import FLYT_ROLE_ENV, job_environment
 from ytsaurus_flyt.job_proxy import job_yt_proxy
 from ytsaurus_flyt.minicluster import MiniCluster, minicluster
 from ytsaurus_flyt.models import MIB, OperationParams
@@ -159,8 +158,7 @@ def build_vanilla_operation_spec(
         proxy_url = proxy_url_from_client(yt_client) if yt_client is not None else None
         if proxy_url is not None:
             environment[FLYT_YT_PROXY_ENV] = job_yt_proxy(yt_client, proxy_url, config.job_yt_proxy)
-    job = job_description(job_command, config, service_name, cluster.flink_options)
-    environment[FLYT_JOB_ENV] = json.dumps(job, sort_keys=True)
+    environment.update(job_environment(job_command, config, service_name, cluster.flink_options))
     if unpack_squashfs_layers:
         environment[FLYT_SQUASHFS_LAYERS_ENV] = " ".join(posixpath.basename(p) for p in unpack_squashfs_layers)
     if config.runtime_python_version.strip():

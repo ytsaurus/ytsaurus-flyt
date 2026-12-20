@@ -15,7 +15,7 @@ from yt.wrapper import YtClient
 from ytsaurus_flyt import job as job_module
 from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.flink_conf import FlinkConfigError
-from ytsaurus_flyt.job import job_flink_config, job_script
+from ytsaurus_flyt.job import job_environment, job_flink_config, job_script
 from ytsaurus_flyt.models import OperationParams
 from ytsaurus_flyt.run_script import bootstrap_script
 from ytsaurus_flyt.spec import (
@@ -218,7 +218,8 @@ def test_minicluster_spec_is_unchanged_by_application_fields():
     task = plain["tasks"][MINICLUSTER_TASK]
     # the fields travel with the job, and its script ignores them
     assert _script(with_app_fields["tasks"][MINICLUSTER_TASK]) == _script(task)
-    with_app_fields["tasks"][MINICLUSTER_TASK]["environment"]["FLYT_JOB"] = task["environment"]["FLYT_JOB"]
+    for name in ("FLYT_DISCOVERY_TIMEOUT", "FLYT_SIDECAR_COMMAND"):
+        with_app_fields["tasks"][MINICLUSTER_TASK]["environment"][name] = task["environment"][name]
     assert with_app_fields == plain
     assert "restart_completed_jobs" not in task  # exit 0 ends the operation in every mode
     assert "gang_options" not in task
@@ -269,13 +270,13 @@ def test_every_task_runs_the_same_bootstrap_and_differs_by_its_role():
     assert jm["environment"]["FLYT_PYTHON_VERSION"] == "3.11"
     assert 'export PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python${FLYT_PYTHON_VERSION:-3}}"' in bootstrap_script()
     assert "FLYT_SQUASHFS_LAYERS" not in jm["environment"]  # mounted layers: nothing to unpack
-    assert json.loads(jm["environment"]["FLYT_JOB"]) == {
-        "command": "pipeline.py --x 1",
-        "service_name": "svc",
-        "cluster_mode": "application",
-        "sidecar_command": "",
-        "discovery_timeout": 300,
-        "flink_options": {"flyt.taskmanager.replicas": "2"},
+    assert {k: v for k, v in jm["environment"].items() if k in job_environment("", FlytConfig(), "", {})} == {
+        "FLYT_COMMAND": "pipeline.py --x 1",
+        "FLYT_SERVICE_NAME": "svc",
+        "FLYT_CLUSTER_MODE": "application",
+        "FLYT_SIDECAR_COMMAND": "",
+        "FLYT_DISCOVERY_TIMEOUT": "300",
+        "FLYT_FLINK_OPTIONS": '{"flyt.taskmanager.replicas": "2"}',
     }
 
 
