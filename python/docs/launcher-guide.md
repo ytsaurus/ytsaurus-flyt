@@ -82,8 +82,6 @@ arguments. It runs in the directory `python` of the sandbox, so a file of the op
   and TaskManagers look for the JobManager of their own incarnation. `taskmanager` is not a gang task: a lost
   TaskManager is restarted alone and Flink restarts the job.
 - The task of `minicluster` mode is named `flink_minicluster`.
-- Every task has `copy_files: true` (the job changes its files in the sandbox), `memory_reserve_factor: 1.0` and
-  `max_speculative_job_count_per_task: 0`; with `layer_paths` also `tmpfs_path: "."`.
 - `max_failed_job_count`, `network_project` and `extra_environment` come from the environment, see the table above.
 - `job_fails_tolerance` is `{max_fails_per_known_exit_code: {"64": 1}, max_fails_unknown_exit_code: 10000}`. A job
   exits with 64 when its script raises an exception or exits with a non-zero code. That happens with a wrong query
@@ -102,6 +100,11 @@ arguments. It runs in the directory `python` of the sandbox, so a file of the op
 
 A memory size is a number with an optional suffix `b`, `k`, `kb`, `m`, `mb`, `g` or `gb` (binary units); flyt accepts
 no other form of Flink's. The job computes its `config.yaml` from the same options whatever the limits of its
-container are, so a container smaller than `*.memory.process.size` is killed for memory. The job also checks the
-options and exits with `Flink configuration: ...` when they are invalid, for example another `taskmanager.memory.*`
-key without `taskmanager.memory.process.size`: such a run fails in the job, after it was scheduled.
+container are, so a container smaller than `*.memory.process.size` is killed for memory.
+
+`flyt run` checks the Flink options before it starts the operation. A launcher without flyt cannot, so the job checks
+them: with invalid options, for example another `taskmanager.memory.*` key without
+`taskmanager.memory.process.size`, the operation starts and its job fails with `Flink configuration: ...`.
+
+Every task has `copy_files: true` (the job changes its files in the sandbox), `memory_reserve_factor: 1.0` and
+`max_speculative_job_count_per_task: 0`; with `layer_paths` also `tmpfs_path: "."`.
