@@ -15,7 +15,7 @@ from yt.wrapper import YtClient
 from ytsaurus_flyt import job as job_module
 from ytsaurus_flyt.config import FlytConfig
 from ytsaurus_flyt.flink_conf import FlinkConfigError
-from ytsaurus_flyt.job import job_flink_config, job_script
+from ytsaurus_flyt.job import job_environment, job_flink_config, job_script
 from ytsaurus_flyt.models import OperationParams
 from ytsaurus_flyt.run_script import bootstrap_script
 from ytsaurus_flyt.spec import (
@@ -218,7 +218,8 @@ def test_minicluster_spec_is_unchanged_by_application_fields():
     task = plain["tasks"][MINICLUSTER_TASK]
     # the fields travel with the job, and its script ignores them
     assert _script(with_app_fields["tasks"][MINICLUSTER_TASK]) == _script(task)
-    with_app_fields["tasks"][MINICLUSTER_TASK]["environment"]["FLYT_JOB"] = task["environment"]["FLYT_JOB"]
+    for name in ("FLYT_DISCOVERY_TIMEOUT", "FLYT_SIDECAR_COMMAND"):
+        with_app_fields["tasks"][MINICLUSTER_TASK]["environment"][name] = task["environment"][name]
     assert with_app_fields == plain
     assert "restart_completed_jobs" not in task  # exit 0 ends the operation in every mode
     assert "gang_options" not in task
@@ -269,34 +270,31 @@ def test_every_task_runs_the_same_bootstrap_and_differs_by_its_role():
     assert jm["environment"]["FLYT_PYTHON_VERSION"] == "3.11"
     assert 'export PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python${FLYT_PYTHON_VERSION:-3}}"' in bootstrap_script()
     assert "FLYT_SQUASHFS_LAYERS" not in jm["environment"]  # mounted layers: nothing to unpack
-    assert json.loads(jm["environment"]["FLYT_JOB"]) == {
-        "command": "pipeline.py --x 1",
-        "service_name": "svc",
-        "cluster_mode": "application",
-        "sidecar_command": "",
-        "discovery_timeout": 300,
-        "flink_options": {"flyt.taskmanager.replicas": "2"},
+    assert {k: v for k, v in jm["environment"].items() if k in job_environment("", FlytConfig(), "", {})} == {
+        "FLYT_COMMAND": "pipeline.py --x 1",
+        "FLYT_SERVICE_NAME": "svc",
+        "FLYT_CLUSTER_MODE": "application",
+        "FLYT_SIDECAR_COMMAND": "",
+        "FLYT_DISCOVERY_TIMEOUT": "300",
+        "FLYT_FLINK_OPTIONS": '{"flyt.taskmanager.replicas": "2"}',
     }
 
 
-def test_options_of_a_run_go_over_the_jobs_own_inside_the_job(capsys):
+def test_job_renders_the_configuration_from_its_options_and_reports_warnings(capsys):
     task = _build(_app_config(flink_config_override={"pipeline.name": "wc", "taskmanager.memory.process.size": "2g"}))[
         "tasks"
     ][TASKMANAGER_TASK]
-    run = {"pipeline": {"name": "query-1"}, "taskmanager.memory.process.size": "3g", "jobmanager.rpc.port": 1}
-    config = job_flink_config({**task["environment"], "FLYT_FLINK_CONF": json.dumps(run)})
+    options = {"pipeline.name": "query-1", "taskmanager.memory.process.size": "3g", "jobmanager.rpc.port": "1"}
+    config = job_flink_config({**task["environment"], "FLYT_FLINK_OPTIONS": json.dumps(options)})
     assert "pipeline.name: query-1" in config and "pipeline.name: wc" not in config
-    # the whole configuration is rendered again, what flyt derives from the options included
+    # the whole configuration is rendered in the job, what flyt derives from the options included
     assert "taskmanager.memory.process.size: 3g" in config
     assert "taskmanager.memory.task.off-heap.size: 384m" in config
     assert "taskmanager.memory.process.size: 2g" in _config(task)
     assert "taskmanager.memory.task.off-heap.size: 256m" in _config(task)
     assert "jobmanager.rpc.port is always '27051' on YT" in capsys.readouterr().err
     with pytest.raises(FlinkConfigError, match="not a memory size"):
-        job_flink_config({**task["environment"], "FLYT_FLINK_CONF": '{"taskmanager.memory.process.size": "lots"}'})
-    for broken in ("{not json", "[1, 2]"):
-        with pytest.raises(FlinkConfigError, match="FLYT_FLINK_CONF is not a JSON object"):
-            job_flink_config({**task["environment"], "FLYT_FLINK_CONF": broken})
+        job_flink_config({**task["environment"], "FLYT_FLINK_OPTIONS": '{"taskmanager.memory.process.size": "lots"}'})
 
 
 def test_job_entry_point_writes_the_script_and_replaces_itself_with_it(monkeypatch, tmp_path):
@@ -311,7 +309,7 @@ def test_job_entry_point_writes_the_script_and_replaces_itself_with_it(monkeypat
     assert (tmp_path / "flyt_job.sh").read_text() == _script(task)
     assert (tmp_path / "flyt_config.yaml").read_text() == _config(task)
 
-    monkeypatch.setenv("FLYT_FLINK_CONF", '{"taskmanager.memory.process.size": "lots"}')
+    monkeypatch.setenv("FLYT_FLINK_OPTIONS", '{"taskmanager.memory.process.size": "lots"}')
     with pytest.raises(SystemExit, match="Flink configuration: .*not a memory size"):
         job_module.main()
 

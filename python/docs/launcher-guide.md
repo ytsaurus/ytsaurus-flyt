@@ -23,9 +23,9 @@ The service field `version` (1 today) is there for incompatible changes of the d
 | `squashfs_layer_dirs.flyt`, `flyt_version` | required: the flyt layer `<flyt>/flyt-<flyt_version>.squashfs` and the job command `<flyt>/flyt-bootstrap-<flyt_version>.sh`. `flyt build-layer flyt` of that version uploads both |
 | `squashfs_layer_dirs.base`, `flink_version`, `runtime_python_version` | the base layer: `<base>/base-v1-flink-<flink_version>-py<runtime_python_version>.squashfs`, and `<base>/flyt_unsquashfs` next to it |
 | `pre_built_layer_paths` | the base layers instead, when set |
-| `flink_config_override`, `base_flink_conf_path` | Flink options of every run. The launcher reads the file (a Flink `config.yaml`, nested or flat keys), lays the keys of `flink_config_override` over it and passes the flat result as `flink_options` of `FLYT_JOB` |
+| `flink_config_override`, `base_flink_conf_path` | Flink options of every run. The launcher reads the file (a Flink `config.yaml`, nested or flat keys), lays the keys of `flink_config_override` over it and passes the flat result as `FLYT_FLINK_OPTIONS` |
 | `jar_scan_folder`, `runtime_jar_basenames`, `extra_file_paths` | files of every task: the latest `<basename>-<version>.jar` of each basename in the folder, and the listed files |
-| `cluster_mode`, `sidecar_command`, `discovery_timeout` | `FLYT_JOB` (`minicluster`, empty and 300 when absent); the mode decides the tasks of the operation |
+| `cluster_mode`, `sidecar_command`, `discovery_timeout` | `FLYT_CLUSTER_MODE`, `FLYT_SIDECAR_COMMAND`, `FLYT_DISCOVERY_TIMEOUT` (`minicluster`, empty and 300 when absent); the mode decides the tasks of the operation |
 | `job_yt_proxy` | `FLYT_YT_PROXY`: an HTTP proxy address the jobs can reach. A launcher that talks to YT through such a proxy may pass its own when the field is absent |
 | `max_failed_job_count` | the operation's limit; flyt's default is 10, or `max(10, 5 * flyt.taskmanager.replicas)` in `application` mode |
 | `extra_environment`, `network_project` | passed to every task as they are |
@@ -48,9 +48,13 @@ The service field `version` (1 today) is there for incompatible changes of the d
 
 | Variable | Value |
 |---|---|
-| `FLYT_JOB` | JSON, every key required: `command` (string, the job's command line), `service_name` (string), `cluster_mode` (`minicluster` or `application`), `sidecar_command` (string, may be empty), `discovery_timeout` (seconds, integer), `flink_options` (flat mapping of strings: the options the launcher takes as given, e.g. the environment's) |
+| `FLYT_COMMAND` | the job's command line, see [The job](#the-job) |
+| `FLYT_SERVICE_NAME` | the name of the service |
+| `FLYT_CLUSTER_MODE` | `minicluster` or `application` |
+| `FLYT_SIDECAR_COMMAND` | the sidecar's command line, may be empty |
+| `FLYT_DISCOVERY_TIMEOUT` | seconds, an integer |
+| `FLYT_FLINK_OPTIONS` | JSON, a flat mapping of strings: the Flink options of the run, e.g. the environment's with those of one query over them |
 | `FLYT_ROLE` | `jobmanager` or `taskmanager`, as the task is named; unset in `minicluster` mode |
-| `FLYT_FLINK_CONF` | optional JSON of Flink options that go over `flink_options`, e.g. those of one query; nested or flat keys |
 | `FLYT_SQUASHFS_LAYERS` | the layers that travel as files, see above |
 | `FLYT_PYTHON_VERSION` | `runtime_python_version`, when set; read with `pre_built_layer_paths`: the jobs run `/usr/bin/python<version>` unless `extra_environment` sets `PYTHON_BIN` |
 | `FLYT_YT_PROXY` | the YT HTTP proxy as the jobs reach it. `application` mode needs it for JobManager discovery; in both modes the job puts the address of the Flink Web UI into the operation's description (`runtime_parameters/annotations/description`, key `Flink Web UI`) when it is set |
@@ -58,15 +62,17 @@ The service field `version` (1 today) is there for incompatible changes of the d
 
 ### The job
 
-`command` of `FLYT_JOB` is what Flink's Python driver gets: a script and its arguments, or `-m <module>` and its
+`FLYT_COMMAND` is what Flink's Python driver gets: a script and its arguments, or `-m <module>` and its
 arguments. It runs in the directory `python` of the sandbox, so a file of the operation is `../<name>` from there.
 
 - Python code of the launcher's own: a wheel in `file_paths` named `service.whl`. The job unpacks it into that
-  directory, and `command` names a script inside it.
+  directory, and `FLYT_COMMAND` names a script inside it.
 - Flink SQL: the script is one more file of every task, named `script.sql`, and the job is flyt's SQL runner:
-  `"command": "-m ytsaurus_flyt.sql_runner ../script.sql"`, with the runner's arguments after it and `service_name`
-  `flyt_sql_job`; no wheel is needed. Without the file the runner takes the script from the variable
-  `FLYT_SQL_SCRIPT`: `"command": "-m ytsaurus_flyt.sql_runner"`. The runner reports its progress on stderr as
+  `FLYT_COMMAND` is `-m ytsaurus_flyt.sql_runner ../script.sql`, with the runner's arguments after it, and
+  `FLYT_SERVICE_NAME` is `flyt_sql_job`; no wheel is needed. Without the file the runner takes the script from the variable
+  `FLYT_SQL_SCRIPT`: `FLYT_COMMAND` is `-m ytsaurus_flyt.sql_runner`. The script may come as the key
+  `FLYT_SQL_SCRIPT` of the operation's `secure_vault`, which keeps the script out of the operation's spec: the
+  job exports every key of the vault under its own name. The runner reports its progress on stderr as
   `FLYT_SQL {json}` lines, see [sql.md](sql.md#progress).
 
 ## How flyt builds the operation
@@ -75,8 +81,6 @@ arguments. It runs in the directory `python` of the sandbox, so a file of the op
   and TaskManagers look for the JobManager of their own incarnation. `taskmanager` is not a gang task: a lost
   TaskManager is restarted alone and Flink restarts the job.
 - The task of `minicluster` mode is named `flink_minicluster`.
-- Every task has `copy_files: true` (the job changes its files in the sandbox), `memory_reserve_factor: 1.0` and
-  `max_speculative_job_count_per_task: 0`; with `layer_paths` also `tmpfs_path: "."`.
 - `max_failed_job_count`, `network_project` and `extra_environment` come from the environment, see the table above.
 - `job_fails_tolerance` is `{max_fails_per_known_exit_code: {"64": 1}, max_fails_unknown_exit_code: 10000}`. A job
   exits with 64 when its script raises an exception or exits with a non-zero code. That happens with a wrong query
@@ -85,8 +89,7 @@ arguments. It runs in the directory `python` of the sandbox, so a file of the op
   that lost its process (the memory limit, a killed JVM) exits with another code and YT restarts it within
   `max_failed_job_count`. YT applies the option only with `enable_job_fails_tolerance` set in
   `//sys/controller_agents/config`; without it a failed script is re-run until `max_failed_job_count` as well.
-- Resources come from the Flink options of the run, that is `flink_options` with the options of `FLYT_FLINK_CONF`
-  over them:
+- Resources come from the Flink options of the run, that is `FLYT_FLINK_OPTIONS`:
 
 | Task | `cpu_limit` | `memory_limit` | `job_count` |
 |---|---|---|---|
@@ -95,6 +98,11 @@ arguments. It runs in the directory `python` of the sandbox, so a file of the op
 
 A memory size is a number with an optional suffix `b`, `k`, `kb`, `m`, `mb`, `g` or `gb` (binary units); flyt accepts
 no other form of Flink's. The job computes its `config.yaml` from the same options whatever the limits of its
-container are, so a container smaller than `*.memory.process.size` is killed for memory. The job also checks the
-options and exits with `Flink configuration: ...` when they are invalid, for example another `taskmanager.memory.*`
-key without `taskmanager.memory.process.size`: such a run fails in the job, after it was scheduled.
+container are, so a container smaller than `*.memory.process.size` is killed for memory.
+
+`flyt run` checks the Flink options before it starts the operation. A launcher without flyt cannot, so the job checks
+them: with invalid options, for example another `taskmanager.memory.*` key without
+`taskmanager.memory.process.size`, the operation starts and its job fails with `Flink configuration: ...`.
+
+Every task has `copy_files: true` (the job changes its files in the sandbox), `memory_reserve_factor: 1.0` and
+`max_speculative_job_count_per_task: 0`; with `layer_paths` also `tmpfs_path: "."`.
