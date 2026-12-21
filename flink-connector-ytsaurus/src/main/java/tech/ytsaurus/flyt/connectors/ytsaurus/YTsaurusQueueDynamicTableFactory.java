@@ -81,8 +81,9 @@ public class YTsaurusQueueDynamicTableFactory implements DynamicTableSourceFacto
     public static final String IDENTIFIER = "ytsaurus-queue";
     static final String SUPPORTED_FORMAT = "yson";
     private static final Set<ConfigOption<?>> REQUIRED_OPTIONS =
-            Set.of(PROXY, PATH, CREDENTIALS_SOURCE, FactoryUtil.FORMAT);
+            Set.of(PROXY, PATH, FactoryUtil.FORMAT);
     private static final Set<ConfigOption<?>> OPTIONAL_OPTIONS = Set.of(
+            CREDENTIALS_SOURCE,
             YT_USERNAME_OPTION,
             YT_TOKEN_OPTION,
             USE_TLS,

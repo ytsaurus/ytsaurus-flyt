@@ -223,7 +223,6 @@ The YTsaurus connector supports a wide range of configuration options to customi
 |--------|------|------------|
 | `proxy` | String | YTsaurus HTTP proxy address|
 | `schema` | String | YSON schema definition for the YTsaurus table|
-| `credentials-source` | String | Authentication method (`options`, `env`, `your-custom-provider`) |
 
 ### Path Configuration
 
@@ -236,6 +235,7 @@ The YTsaurus connector supports a wide range of configuration options to customi
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
+| `credentials-source` | String | `env` | Authentication method (`options`, `env`, `your-custom-provider`) |
 | `username` | String | - | YTsaurus username (when using `options` credentials source) |
 | `token` | String | - | YTsaurus token (when using `options` credentials source) |
 
@@ -341,7 +341,7 @@ Credentials are provided directly in the table configuration:
 
 ### Environment-based Authentication
 
-Credentials are read from environment variables:
+Credentials are read from environment variables. This is the default, so the option may be left out:
 
 ```sql
 'credentials-source' = 'env'
@@ -866,7 +866,7 @@ Metadata columns are not supported in either mode, so `$timestamp`, `$cumulative
 | `proxy` | String | - | Required YTsaurus RPC proxy address |
 | `path` | String | - | Required queue path |
 | `consumer-path` | String | - | Optional path to an existing consumer registered for this queue; enables consumer mode |
-| `credentials-source` | String | - | Required credentials provider identifier |
+| `credentials-source` | String | `env` | Credentials provider identifier |
 | `format` | String | - | Required insert-only format; must be `yson` in `ROW` read mode |
 | `username` | String | - | Username for the `options` credentials provider |
 | `token` | String | - | Token for the `options` credentials provider |
