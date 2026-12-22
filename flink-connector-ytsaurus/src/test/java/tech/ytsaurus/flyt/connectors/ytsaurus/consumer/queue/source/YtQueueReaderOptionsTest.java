@@ -21,8 +21,22 @@ class YtQueueReaderOptionsTest {
         assertThat(options.getMaxRows()).isEqualTo(100);
         assertThat(options.getMaxDataWeightBytes()).isEqualTo(1024);
         assertThat(options.getEmptyPollBackoff()).isEqualTo(Duration.ofMillis(250));
+        assertThat(options.getMountRetryDelay()).isEqualTo(Duration.ofSeconds(1));
+        assertThat(options.getMountRetryTimeout()).isEqualTo(Duration.ofMinutes(5));
         assertThat(options.getWorkerCount()).isEqualTo(3);
         assertThat(options.getBufferCapacity()).isEqualTo(5);
+    }
+
+    @Test
+    void rejectsNegativeMountRetryDurations() {
+        assertThatThrownBy(() -> new YtQueueReaderOptions(
+                100, 1024, Duration.ofMillis(250), Duration.ofNanos(-1), Duration.ofMinutes(5), 1, 2))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("mountRetryDelay");
+        assertThatThrownBy(() -> new YtQueueReaderOptions(
+                100, 1024, Duration.ofMillis(250), Duration.ofSeconds(1), Duration.ofNanos(-1), 1, 2))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("mountRetryTimeout");
     }
 
     @ParameterizedTest(name = "{5}")

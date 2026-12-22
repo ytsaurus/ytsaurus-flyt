@@ -1,6 +1,7 @@
 package tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -18,10 +19,13 @@ import org.apache.flink.api.connector.source.SplitEnumerator;
 import org.apache.flink.api.connector.source.SplitEnumeratorContext;
 import org.apache.flink.api.connector.source.SplitsAssignment;
 
+import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.YtQueueErrors;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator.initializer.YtQueueOffsetInitializer;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator.metadata.YtQueueMetadata;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.enumerator.metadata.YtQueueMetadataProvider;
 import tech.ytsaurus.flyt.connectors.ytsaurus.consumer.queue.source.split.YtQueueSplit;
+
+import static tech.ytsaurus.flyt.connectors.ytsaurus.common.YtQueueConnectorOptions.MOUNT_RETRY_TIMEOUT;
 
 @Slf4j
 public final class YtQueueSplitEnumerator
@@ -33,6 +37,11 @@ public final class YtQueueSplitEnumerator
     private final YtQueueOffsetInitializer offsetInitializer;
 
     private final long discoveryIntervalMillis;
+
+    private final long mountRetryTimeoutNanos;
+
+    @Nullable
+    private Long firstOffsetFailureNanos;
 
     private final NavigableMap<Integer, YtQueueSplit> unassignedSplits = new TreeMap<>();
 
@@ -75,13 +84,22 @@ public final class YtQueueSplitEnumerator
             YtQueueOffsetInitializer offsetInitializer,
             long discoveryIntervalMillis,
             YtQueueEnumeratorState restoredState) {
+        this(context, metadataProvider, offsetInitializer, discoveryIntervalMillis, restoredState,
+                MOUNT_RETRY_TIMEOUT.defaultValue());
+    }
+
+    public YtQueueSplitEnumerator(
+            SplitEnumeratorContext<YtQueueSplit> context,
+            YtQueueMetadataProvider metadataProvider,
+            YtQueueOffsetInitializer offsetInitializer,
+            long discoveryIntervalMillis,
+            YtQueueEnumeratorState restoredState,
+            Duration mountRetryTimeout) {
         this.context = Objects.requireNonNull(context, "context");
         this.metadataProvider = Objects.requireNonNull(metadataProvider, "metadataProvider");
         this.offsetInitializer = Objects.requireNonNull(offsetInitializer, "offsetInitializer");
-        if (discoveryIntervalMillis <= 0) {
-            throw new IllegalArgumentException("discoveryIntervalMillis must be positive");
-        }
         this.discoveryIntervalMillis = discoveryIntervalMillis;
+        this.mountRetryTimeoutNanos = mountRetryTimeout.toNanos();
 
         YtQueueEnumeratorState state = Objects.requireNonNull(restoredState, "restoredState");
         this.queueObjectId = state.getQueueObjectId();
@@ -300,6 +318,18 @@ public final class YtQueueSplitEnumerator
         }
         if (error != null) {
             initializationInProgress = false;
+            if (YtQueueErrors.isOffsetTemporarilyUnavailable(error)) {
+                long now = System.nanoTime();
+                if (firstOffsetFailureNanos == null) {
+                    firstOffsetFailureNanos = now;
+                    log.warn("Retrying YT queue offsets for partitions {}..{} on the next discovery "
+                            + "because a tablet or cell is unavailable", firstPartition, partitionCount - 1);
+                } else if (now - firstOffsetFailureNanos >= mountRetryTimeoutNanos) {
+                    throw new IllegalStateException("Timed out initializing YT queue offsets for partitions "
+                            + firstPartition + ".." + (partitionCount - 1), error);
+                }
+                return;
+            }
             throw new RuntimeException(
                     "Failed to initialize YT queue offsets for partitions " +
                             firstPartition + ".." + (partitionCount - 1),
@@ -323,6 +353,7 @@ public final class YtQueueSplitEnumerator
             unassignedSplits.put(expectedPartition, split);
         }
         initializedPartitionCount = partitionCount;
+        firstOffsetFailureNanos = null;
         initializationInProgress = false;
         log.info("Initialized YT queue splits: {}", splits);
         assignAvailableSplits();
