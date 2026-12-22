@@ -68,9 +68,9 @@ arguments. It runs in the directory `python` of the sandbox, so a file of the op
 - Python code of the launcher's own: a wheel in `file_paths` named `service.whl`. The job unpacks it into that
   directory, and `FLYT_COMMAND` names a script inside it.
 - Flink SQL: the script is one more file of every task, named `script.sql`, and the job is flyt's SQL runner:
-  `FLYT_COMMAND` is `-m ytsaurus_flyt.sql_runner ../script.sql`, with the runner's arguments after it, and
+  `FLYT_COMMAND` is `-m ytsaurus_flyt.sql.runner ../script.sql`, with the runner's arguments after it, and
   `FLYT_SERVICE_NAME` is `flyt_sql_job`; no wheel is needed. Without the file the runner takes the script from the variable
-  `FLYT_SQL_SCRIPT`: `FLYT_COMMAND` is `-m ytsaurus_flyt.sql_runner`. The script may come as the key
+  `FLYT_SQL_SCRIPT`: `FLYT_COMMAND` is `-m ytsaurus_flyt.sql.runner`. The script may come as the key
   `FLYT_SQL_SCRIPT` of the operation's `secure_vault`, which keeps the script out of the operation's spec: the
   job exports every key of the vault under its own name. The runner reports its progress on stderr as
   `FLYT_SQL {json}` lines, see [sql.md](sql.md#progress).

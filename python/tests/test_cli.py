@@ -602,7 +602,7 @@ def test_run_sql_script_launches_the_sql_runner_of_the_package(monkeypatch, tmp_
     args = ["run", "-d", "--mode", "application", str(sql), "--row-limit", "5"]
     result = CliRunner().invoke(cli, args, catch_exceptions=False)
     assert result.exit_code == 0, result.output
-    assert captured["job_command"] == "-m ytsaurus_flyt.sql_runner ../script.sql --row-limit 5"
+    assert captured["job_command"] == "-m ytsaurus_flyt.sql.runner ../script.sql --row-limit 5"
     assert captured["config"].is_application_cluster
     # no service wheel: the runner comes with the flyt layer, the script is a file of the operation
     assert captured["config"].extra_file_paths == [script]
@@ -623,7 +623,7 @@ def test_run_sql_script_launches_the_sql_runner_of_the_package(monkeypatch, tmp_
         captured.clear()
         result = CliRunner().invoke(cli, args, catch_exceptions=False)
         assert result.exit_code == 0, result.output
-        assert captured["job_command"] == "-m ytsaurus_flyt.sql_runner ../script.sql"
+        assert captured["job_command"] == "-m ytsaurus_flyt.sql.runner ../script.sql"
 
     # a run that waits for the script prints its query results
     monkeypatch.setattr("ytsaurus_flyt.ui_tracker.FlinkUIWatcher", lambda **_kw: contextlib.nullcontext())

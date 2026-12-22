@@ -49,7 +49,7 @@ from ytsaurus_flyt.profiles import (
     save_profile_dict,
     write_active_profile_name,
 )
-from ytsaurus_flyt.sql_job import (
+from ytsaurus_flyt.sql.job import (
     SQL_JOB_COMMAND,
     SQL_JOB_SERVICE_NAME,
     format_results,
@@ -57,7 +57,7 @@ from ytsaurus_flyt.sql_job import (
     script_error,
     upload_sql_script,
 )
-from ytsaurus_flyt.sql_runner import build_arg_parser as sql_arg_parser
+from ytsaurus_flyt.sql.runner import build_arg_parser as sql_arg_parser
 from ytsaurus_flyt.validate_config import validate_flyt_config
 from ytsaurus_flyt.yt_client import env_yt_token, make_yt_client
 

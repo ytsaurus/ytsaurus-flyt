@@ -123,7 +123,7 @@ def test_flyt_layer_holds_the_package_with_its_job_scripts(monkeypatch, tmp_path
         # the job entry point and the SQL runner import from the layer alone; PyYAML without its C extension
         code = (
             f"import sys; sys.path.insert(0, {str(runtime)!r}); "
-            "import sqlparse, yaml, ytsaurus_flyt.job, ytsaurus_flyt.sql_runner; assert not yaml.__with_libyaml__"
+            "import sqlparse, yaml, ytsaurus_flyt.job, ytsaurus_flyt.sql.runner; assert not yaml.__with_libyaml__"
         )
         packed["import"] = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True)
 
@@ -131,7 +131,7 @@ def test_flyt_layer_holds_the_package_with_its_job_scripts(monkeypatch, tmp_path
     build_flyt_squashfs(FlytConfig(), str(tmp_path / "flyt.squashfs"))
     assert "ytsaurus_flyt/run_scripts/application/flyt_job_helper.py" in packed["files"]
     assert "ytsaurus_flyt/run_scripts/minicluster/flyt_minicluster.py" in packed["files"]
-    assert "ytsaurus_flyt/sql_runner.py" in packed["files"]
+    assert "ytsaurus_flyt/sql/runner.py" in packed["files"]
     assert "ytsaurus_flyt/run_scripts/bootstrap.sh" in packed["files"]
     assert "sqlparse/__init__.py" in packed["files"] and "yaml/__init__.py" in packed["files"]
     assert not any("__pycache__" in f or f.startswith("bin/") or f.endswith(".so") for f in packed["files"])
