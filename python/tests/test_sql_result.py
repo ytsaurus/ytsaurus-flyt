@@ -161,3 +161,60 @@ def test_collect_rows_waits_for_a_query_whose_job_is_restarting() -> None:
     with pytest.raises(RuntimeError, match="the source is gone"):
         r.collect_rows(result, 10, start_timeout=0.1)
     assert not result.statuses
+
+
+def test_collect_rows_raises_a_failure_that_is_explained_while_the_timeout_fires() -> None:
+    explaining, explained = threading.Event(), threading.Event()
+
+    class Result:
+        def collect(self):
+            def rows():
+                yield [1]
+                raise RuntimeError("Job restarted")
+
+            return contextlib.nullcontext(rows())
+
+        def get_job_client(self):
+            def status():
+                # the restarted job runs again while the failure of its result is explained
+                explained.set()
+                return _status("RUNNING")
+
+            def cancel():
+                raise AssertionError("a query that has failed must not be taken for an idle one")
+
+            return types.SimpleNamespace(cancel=cancel, get_job_status=status)
+
+    def explain(exc):
+        explaining.set()
+        explained.wait(5)
+        return RuntimeError(f"{exc}: the source is gone")
+
+    timer = threading.Timer(0.5, explained.set)
+    timer.start()
+    with pytest.raises(RuntimeError, match="Job restarted: the source is gone"):
+        r.collect_rows(Result(), 10, idle_timeout=0.1, explain=explain)
+    timer.cancel()
+    assert explaining.is_set()
+
+
+def test_collect_rows_does_not_explain_the_end_of_a_query_it_has_cancelled() -> None:
+    cancelled = threading.Event()
+
+    class Result:
+        def collect(self):
+            def rows():
+                yield [1]
+                cancelled.wait()
+                raise RuntimeError("the job was cancelled")
+
+            return contextlib.nullcontext(rows())
+
+        def get_job_client(self):
+            done = types.SimpleNamespace(result=cancelled.set)
+            return types.SimpleNamespace(cancel=lambda: done, get_job_status=lambda: _status("RUNNING"))
+
+    def explain(exc):
+        raise AssertionError("the error of a cancelled query is not explained")
+
+    assert r.collect_rows(Result(), 10, idle_timeout=0.1, explain=explain) == ([("+I", [1])], True)

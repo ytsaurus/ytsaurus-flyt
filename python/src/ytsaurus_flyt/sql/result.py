@@ -5,7 +5,9 @@ from __future__ import annotations
 import itertools
 import queue
 import threading
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Iterator, List, Optional, Sequence, Tuple
+
+Explain = Callable[[Exception], Exception]
 
 DEFAULT_ROW_LIMIT = 1000
 # `table` applies the changes of a query, `changelog` prints them: the result modes of Flink's SQL client.
@@ -78,28 +80,55 @@ def check_result_option(key: str, value: str) -> None:
         parse_duration(value)
 
 
+def _changes(table_result: Any, limit: int, explain: Explain) -> Iterator[Tuple[str, List[Any]]]:
+    with table_result.collect() as it:
+        try:
+            # stops at the limit without asking for the next row: a streaming query may never produce it
+            for row in itertools.islice(it, limit):
+                yield _row_kind(row), _row_values(row)
+        except Exception as exc:
+            # asked before the result is closed: closing it cancels the job, and a MiniCluster ends with its job
+            explained = explain(exc)
+            if explained is exc:
+                raise
+            raise explained from exc
+
+
 def collect_rows(
-    table_result: Any, limit: int, start_timeout: Optional[float] = None, idle_timeout: Optional[float] = None
+    table_result: Any,
+    limit: int,
+    start_timeout: Optional[float] = None,
+    idle_timeout: Optional[float] = None,
+    explain: Explain = lambda exc: exc,
 ) -> Tuple[List[Tuple[str, List[Any]]], bool]:
     """Up to ``limit`` changes of a query result, each with its row kind; the flag says the result was cut.
 
     A running query is cancelled once it brings no change for ``idle_timeout`` seconds, ``start_timeout`` before
-    the first one; a query whose job is starting or restarting is waited for.
+    the first one; a query whose job is starting is waited for. ``explain`` gets the error the
+    result ended with while its job can still be asked, and returns the error to raise.
     """
     if not start_timeout and not idle_timeout:
-        with table_result.collect() as it:
-            # stops at the limit without asking for the next row: a streaming query may never produce it
-            rows = [(_row_kind(row), _row_values(row)) for row in itertools.islice(it, limit)]
+        rows = list(_changes(table_result, limit, explain))
         return rows, len(rows) >= limit
 
     # collect() blocks on the next row, so a thread reads and this one watches the clock
     changes: "queue.Queue[Any]" = queue.Queue()
 
+    cancelled = threading.Event()
+    failed = threading.Event()
+
+    def explain_failure(exc: Exception) -> Exception:
+        # a query this thread's caller has cancelled ends with an error that needs no explaining
+        if cancelled.is_set():
+            return exc
+        # said before the explaining, which takes time: the caller must not take the query for an idle one
+        failed.set()
+        return explain(exc)
+
     def read() -> None:
         try:
-            with table_result.collect() as it:
-                for row in itertools.islice(it, limit):
-                    changes.put((_row_kind(row), _row_values(row)))
+            for change in _changes(table_result, limit, explain_failure):
+                changes.put(change)
             changes.put(None)
         except BaseException as exc:
             changes.put(exc)
@@ -118,17 +147,22 @@ def collect_rows(
                 ended = True
             elif not isinstance(change, BaseException):
                 rows.append(change)
+            elif failed.is_set():
+                raise change
         return ended
 
     while True:
         try:
             change = changes.get(timeout=(idle_timeout if rows else start_timeout) or None)
         except queue.Empty:
+            if failed.is_set():
+                continue
             try:
                 client = table_result.get_job_client()
                 if client.get_job_status().result().name != "RUNNING":
                     # starting or restarting after a failure: no change is no sign of an idle query
                     continue
+                cancelled.set()
                 client.cancel().result()
             except Exception:
                 # the query may have ended at the same moment: then there is nothing to cancel

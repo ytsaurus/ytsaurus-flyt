@@ -13,7 +13,7 @@ import os
 import sys
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
-from ytsaurus_flyt.sql.errors import error_message
+from ytsaurus_flyt.sql.errors import error_message, with_job_failure
 from ytsaurus_flyt.sql.result import (
     DEFAULT_RESULT_IDLE_TIMEOUT,
     DEFAULT_RESULT_START_TIMEOUT,
@@ -42,6 +42,7 @@ from ytsaurus_flyt.sql.script import (
 logger = logging.getLogger("flyt.sql_runner")
 
 EXECUTION_TARGET_KEY = "execution.target"
+REST_PORT_KEY = "rest.port"
 # The script itself, for a launcher that has no file to give the job.
 SCRIPT_ENV = "FLYT_SQL_SCRIPT"
 EVENT_PREFIX = "FLYT_SQL "
@@ -177,7 +178,14 @@ class SqlScriptRunner:
         idle_timeout = self._result_timeout(RESULT_IDLE_TIMEOUT_KEY, DEFAULT_RESULT_IDLE_TIMEOUT)
         result = self.t_env.execute_sql(stmt)
         columns = result.get_table_schema().get_field_names()
-        collected, truncated = collect_rows(result, limit, start_timeout, idle_timeout)
+        rest_port = self.context.get(REST_PORT_KEY)
+        collected, truncated = collect_rows(
+            result,
+            limit,
+            start_timeout,
+            idle_timeout,
+            lambda exc: with_job_failure(exc, result.get_job_client(), rest_port),
+        )
         changes = [(kind, [None if v is None else str(v) for v in row]) for kind, row in collected]
         if mode == "table":
             rows = materialize(changes, cut=truncated)

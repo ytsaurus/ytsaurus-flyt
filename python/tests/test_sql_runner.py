@@ -6,7 +6,7 @@ import types
 
 import pytest
 
-from ytsaurus_flyt.sql import result
+from ytsaurus_flyt.sql import errors, result
 from ytsaurus_flyt.sql import runner as r
 
 
@@ -190,6 +190,87 @@ def test_runner_submits_jobs_where_they_stand_and_collects_queries(capsys) -> No
         with pytest.raises(RuntimeError, match="one job at a time and job a of the script is running"):
             single.run([stmt])
     assert env.executed == [script[0], script[2], "SHOW TABLES"]
+
+
+def test_query_of_a_restarted_job_fails_with_the_error_of_the_job(monkeypatch) -> None:
+    trace = (
+        "org.apache.flink.util.FlinkException: Global failure triggered by OperatorCoordinator\n"
+        "\tat org.apache.flink.runtime.source.coordinator.SourceCoordinatorContext.failJob(Unknown Source)\n"
+        "Caused by: java.lang.RuntimeException: connecting timeout\n"
+        "\t... 4 more\n"
+    )
+    failure = {"exceptionHistory": {"entries": [{"stacktrace": trace}]}}
+
+    class Result:
+        """A query whose result ends with the restart of its job; closing the result ends Flink's REST API."""
+
+        def __init__(self, answers):
+            self.answers = list(answers)
+            self.asked = []
+            self.closed = False
+
+        def get_table_schema(self):
+            return types.SimpleNamespace(get_field_names=lambda: ["n"])
+
+        def collect(self):
+            result = self
+
+            class It:
+                def __enter__(self):
+                    def rows():
+                        yield [1]
+                        raise RuntimeError("Job restarted")
+
+                    return rows()
+
+                def __exit__(self, *a):
+                    result.closed = True
+                    return False
+
+            return It()
+
+        def get_job_client(self):
+            return types.SimpleNamespace(get_job_id=lambda: "j1")
+
+        def rest(self, port, path):
+            self.asked.append((port, path))
+            if self.closed:
+                raise ConnectionError("the cluster of the job is gone")
+            return self.answers.pop(0)
+
+    def run(result, batch):
+        monkeypatch.setattr(errors, "_flink_rest", result.rest)
+        env = types.SimpleNamespace(
+            get_config=lambda: types.SimpleNamespace(get=lambda key, default: default),
+            execute_sql=lambda stmt: result,
+        )
+        runner = r.SqlScriptRunner(env, batch=batch, context={r.REST_PORT_KEY: "27050"})
+        with pytest.raises(RuntimeError) as failed:
+            runner.run(["SELECT n FROM t"])
+        return str(failed.value)
+
+    monkeypatch.setattr(errors.time, "sleep", lambda seconds: None)
+    explained = (
+        "Job restarted\n"
+        "org.apache.flink.util.FlinkException: Global failure triggered by OperatorCoordinator\n"
+        "java.lang.RuntimeException: connecting timeout"
+    )
+    # a streaming query is read by a thread, a batch one where it is called: both ask before the result is closed
+    for batch in (False, True):
+        result = Result([failure])
+        assert run(result, batch) == explained
+        assert result.asked == [("27050", "/jobs/j1/exceptions?maxExceptions=1")]
+
+    # Flink may answer from a copy of the job that is older than the failure
+    result = Result([{"exceptionHistory": {"entries": []}}, failure])
+    assert run(result, batch=False) == explained and len(result.asked) == 2
+
+    # a job that never failed, or Flink that cannot be asked, leaves the error of the query as it is
+    monkeypatch.setattr(errors, "FAILURE_WAIT", 0)
+    assert run(Result([{"exceptionHistory": {"entries": []}}]), batch=False) == "Job restarted"
+    for error in (ConnectionError("refused"), errors.http.client.IncompleteRead(b"")):
+        monkeypatch.setattr(errors, "_flink_rest", lambda port, path, error=error: (_ for _ in ()).throw(error))
+        assert errors.job_failure("j1", "1") is None
 
 
 def test_statement_failed_reports_the_java_cause_chain(capsys) -> None:
