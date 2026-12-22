@@ -110,7 +110,7 @@ def test_launch_without_a_service_wheel_uses_only_layers_and_operation_files(mon
         squashfs_layer_dirs={"flyt": "//home/flyt"},
     )
     with pytest.raises(RuntimeError, match="stop here"):
-        launch_vanilla_job(cfg, MagicMock(), "-m ytsaurus_flyt.sql_runner ../script.sql", "pool")
+        launch_vanilla_job(cfg, MagicMock(), "-m ytsaurus_flyt.sql.runner ../script.sql", "pool")
     assert captured["operation_params"].file_paths == ["//tmp/s/script.sql", flyt_bootstrap_path(cfg)]
 
 

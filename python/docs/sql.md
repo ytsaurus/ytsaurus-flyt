@@ -1,6 +1,6 @@
 # Flink SQL scripts
 
-`flyt run script.sql` runs a Flink SQL script: flyt's runner ([`sql_runner.py`](../src/ytsaurus_flyt/sql_runner.py))
+`flyt run script.sql` runs a Flink SQL script: flyt's runner ([`sql/runner.py`](../src/ytsaurus_flyt/sql/runner.py))
 becomes the job, the script travels as a file of the operation, and there is no service wheel.
 A file with another extension is a SQL script with `flyt run --sql <file>`.
 Arguments after the script go to the runner: `--row-limit N` sets `flyt.sql.result-row-limit` for the run.

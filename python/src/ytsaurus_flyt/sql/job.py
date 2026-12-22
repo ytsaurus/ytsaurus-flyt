@@ -1,6 +1,6 @@
 """Ship a Flink SQL script as a file of the operation for ``flyt run``.
 
-The job has no service wheel: :mod:`ytsaurus_flyt.sql_runner` comes with flyt's package (the ``flyt`` layer),
+The job has no service wheel: :mod:`ytsaurus_flyt.sql.runner` comes with flyt's package (the ``flyt`` layer),
 so the script is all the job needs besides the layers.
 """
 
@@ -12,7 +12,7 @@ import time
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from ytsaurus_flyt.run_script import TASKMANAGER_TASK
-from ytsaurus_flyt.sql_runner import EVENT_PREFIX
+from ytsaurus_flyt.sql.runner import EVENT_PREFIX
 
 if TYPE_CHECKING:
     from yt.wrapper import YtClient
@@ -21,7 +21,7 @@ SQL_JOB_SERVICE_NAME = "flyt_sql_job"
 SCRIPT_FILENAME = "script.sql"
 # The runner is a module of flyt's package. Operation files land in the sandbox root, one level above the job's
 # working directory. The runner's own arguments follow the command.
-SQL_JOB_COMMAND = ("-m", "ytsaurus_flyt.sql_runner", f"../{SCRIPT_FILENAME}")
+SQL_JOB_COMMAND = ("-m", "ytsaurus_flyt.sql.runner", f"../{SCRIPT_FILENAME}")
 
 
 @contextlib.contextmanager

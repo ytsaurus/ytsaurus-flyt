@@ -4,7 +4,7 @@ import io
 import json
 from pathlib import Path
 
-from ytsaurus_flyt.sql_job import format_results, read_events, read_sql_events, script_error, upload_sql_script
+from ytsaurus_flyt.sql.job import format_results, read_events, read_sql_events, script_error, upload_sql_script
 
 
 def test_upload_sql_script_ships_a_temporary_operation_file(tmp_path: Path) -> None:

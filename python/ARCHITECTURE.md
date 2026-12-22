@@ -98,7 +98,7 @@ Resolved by basename under `jar_scan_folder` and staged as operation files into 
 The code is split so the CLI, YTsaurus submission, and layer/image build logic can be tested independently. 
 - The run script of a YT job is concatenated bash from `run_scripts/`, assembled inside the job: `common/` prepares the sandbox for every role, then `minicluster/run.sh` or the `application/` fragments with one entry script per role (`jobmanager.sh`, `taskmanager.sh`). 
 - `sizing` sizes one TaskManager from the Flink configuration, `application` resolves the application cluster's YT resources from it, `minicluster` the MiniCluster job; the last two build the `config.yaml` of their YT jobs from what `flink_conf` shares between the modes: flyt's defaults, the user's Flink configuration and the keys flyt owns.
-- `job` is the entry point of every YT job and `sql_runner` the job of a SQL script (`sql_job` ships the script); both run from the `flyt` layer.
+- `job` is the entry point of every YT job and `sql.runner` the job of a SQL script (`sql.job` ships the script); both run from the `flyt` layer.
 ```mermaid
 graph LR
     subgraph cli[CLI]
@@ -119,7 +119,7 @@ graph LR
     end
     subgraph injob[In the YT job]
         j[job] --> rs[run_script]
-        sr[sql_runner]
+        sr[sql.runner]
     end
     cli --> L
     sp --> app & mc & fc
