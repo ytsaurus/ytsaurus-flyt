@@ -35,6 +35,7 @@ REMOVED_PROFILE_KEYS = {
     "python_bin": "the base layer bundles CPython; with a pre-built base set PYTHON_BIN in extra_environment",
     "java_home": "the base layer bundles a JRE; for another Java set JAVA_HOME in extra_environment",
     "embed_squashfs_layer_jar_basenames": "list the JARs in runtime_jar_basenames",
+    "cluster_mode": "set the Flink option flyt.cluster-mode in flink_config_override",
 }
 
 

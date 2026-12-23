@@ -47,9 +47,9 @@ For proxy/pool, precedence: CLI flags > env vars (`FLYT_PROXY` / `YT_PROXY` / `F
 proxy: http://localhost:50005
 pool: default
 service_name: "my_service"
-# application mode: a JobManager plus TaskManager YT jobs (default: minicluster, one YT job)
-cluster_mode: application
 flink_config_override:
+  # application mode: a JobManager plus TaskManager YT jobs (default: minicluster, one YT job)
+  flyt.cluster-mode: application
   flyt.taskmanager.replicas: "2"            # TaskManager YT jobs
   flyt.taskmanager.cpu.cores: "1"           # cpu (and task slots) of each TaskManager
   taskmanager.memory.process.size: 2g       # container of each TaskManager
@@ -81,7 +81,7 @@ The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build
 
 ## Cluster modes
 
-`cluster_mode` in the profile (or `flyt run --mode`) picks the topology of the Vanilla operation:
+The Flink option `flyt.cluster-mode` (or `flyt run --mode`) picks the topology of the Vanilla operation:
 
 | Mode | Operation layout | Use it for |
 |---|---|---|

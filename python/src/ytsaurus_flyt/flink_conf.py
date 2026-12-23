@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
 
 import yaml
 
-from ytsaurus_flyt.config import FlytConfig
+from ytsaurus_flyt.config import ClusterMode, FlytConfig
 from ytsaurus_flyt.models import JVM_OVERHEAD_MIN, MIB, parse_memory
 
 if TYPE_CHECKING:
@@ -39,6 +39,8 @@ TM_CPU_CORES_KEY = "taskmanager.cpu.cores"
 FLYT_JM_CPU_KEY = "flyt.jobmanager.cpu.cores"
 FLYT_TM_CPU_KEY = "flyt.taskmanager.cpu.cores"
 FLYT_TM_REPLICAS_KEY = "flyt.taskmanager.replicas"
+# The topology of the operation: a value of ClusterMode, minicluster when absent.
+FLYT_CLUSTER_MODE_KEY = "flyt.cluster-mode"
 # jvm-overhead.min/max/fraction under each role's prefix: flyt sets min unless the user bounds the overhead.
 _JVM_OVERHEAD_KEYS = ("jvm-overhead.min", "jvm-overhead.max", "jvm-overhead.fraction")
 # Keys flyt sets itself plus the overhead; any other memory key of the role turns flyt's memory defaults off.
@@ -242,7 +244,17 @@ def taskmanager_memory_defaults(props: Dict[str, str], user: Mapping[str, str], 
         jvm_overhead_default(props, user, TM_MEMORY_PREFIX)
 
 
-def flink_config_warnings(config: FlytConfig, user: Mapping[str, str]) -> List[str]:
+def cluster_mode(user: Mapping[str, str]) -> ClusterMode:
+    """The mode that ``flyt.cluster-mode`` of the user's Flink options names."""
+    value = str(user.get(FLYT_CLUSTER_MODE_KEY, ClusterMode.MINICLUSTER.value)).strip().lower()
+    try:
+        return ClusterMode(value)
+    except ValueError as e:
+        modes = ", ".join(mode.value for mode in ClusterMode)
+        raise FlinkConfigError(f"{FLYT_CLUSTER_MODE_KEY} is {value!r}: one of {modes} is expected") from e
+
+
+def flink_config_warnings(user: Mapping[str, str]) -> List[str]:
     """Warnings about the user's Flink options: keys flyt owns and ignores, keys the mode ignores."""
     out = [
         f"{key} is set per YT job by flyt; the value from the Flink configuration is ignored"
@@ -266,7 +278,7 @@ def flink_config_warnings(config: FlytConfig, user: Mapping[str, str]) -> List[s
         for key in JVM_DEFAULT_OPTS_KEYS
         if key in user
     ]
-    if not config.is_application_cluster:
+    if cluster_mode(user) is not ClusterMode.APPLICATION:
         out += [
             f"{key} has no effect in minicluster mode: the job is one TaskManager, sized by {TM_PROCESS_SIZE_KEY}"
             for key in sorted(user)

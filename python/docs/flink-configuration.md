@@ -83,7 +83,7 @@ flyt run -D flyt.taskmanager.cpu.cores=4 -D taskmanager.memory.process.size=12g 
 
 ## flyt options
 
-The `flyt.*` keys are flyt's own options for the YT resources of the cluster: `flyt.taskmanager.replicas`, `flyt.taskmanager.cpu.cores`, `flyt.jobmanager.cpu.cores`. They are set in any layer above and stay in `config.yaml`, where Flink ignores them; defaults are in [Resources](#resources).
+The `flyt.*` keys are flyt's own options: `flyt.cluster-mode` for the [mode](application-mode.md) of the cluster, and `flyt.taskmanager.replicas`, `flyt.taskmanager.cpu.cores`, `flyt.jobmanager.cpu.cores` for its YT resources. They are set in any layer above and stay in `config.yaml`, where Flink ignores them; defaults are in [Resources](#resources).
 
 ## Keys flyt owns
 

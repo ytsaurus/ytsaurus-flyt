@@ -3,8 +3,8 @@
 It writes the Flink ``config.yaml`` and the run script of the job's role, and replaces itself with the script. The job
 comes from the environment, set by whatever built the operation, flyt or another launcher (docs/launcher-guide.md):
 
-* ``FLYT_COMMAND``, ``FLYT_SERVICE_NAME``, ``FLYT_CLUSTER_MODE``, ``FLYT_SIDECAR_COMMAND``,
-  ``FLYT_DISCOVERY_TIMEOUT`` and ``FLYT_FLINK_OPTIONS`` (JSON): :func:`job_environment`;
+* ``FLYT_COMMAND``, ``FLYT_SERVICE_NAME``, ``FLYT_SIDECAR_COMMAND``, ``FLYT_DISCOVERY_TIMEOUT``
+  and ``FLYT_FLINK_OPTIONS`` (JSON, with the cluster mode among them): :func:`job_environment`;
 * ``FLYT_ROLE``: ``jobmanager`` or ``taskmanager`` in application mode, unset for the MiniCluster job.
 
 Runs with the layer's packages only: no YTsaurus client.
@@ -18,9 +18,10 @@ import sys
 from typing import Dict, Mapping
 
 from ytsaurus_flyt.application import application_cluster
-from ytsaurus_flyt.config import FlytConfig
+from ytsaurus_flyt.config import ClusterMode, FlytConfig
 from ytsaurus_flyt.flink_conf import (
     FlinkConfigError,
+    cluster_mode,
     flink_config_warnings,
     render_flink_config_yaml,
 )
@@ -29,7 +30,6 @@ from ytsaurus_flyt.run_script import FLINK_CONF_FILENAME, build_run_script
 
 COMMAND_ENV = "FLYT_COMMAND"
 SERVICE_NAME_ENV = "FLYT_SERVICE_NAME"
-CLUSTER_MODE_ENV = "FLYT_CLUSTER_MODE"
 SIDECAR_COMMAND_ENV = "FLYT_SIDECAR_COMMAND"
 DISCOVERY_TIMEOUT_ENV = "FLYT_DISCOVERY_TIMEOUT"
 FLINK_OPTIONS_ENV = "FLYT_FLINK_OPTIONS"
@@ -44,7 +44,6 @@ def job_environment(
     return {
         COMMAND_ENV: job_command,
         SERVICE_NAME_ENV: service_name,
-        CLUSTER_MODE_ENV: config.cluster_mode.value,
         SIDECAR_COMMAND_ENV: config.sidecar_command,
         DISCOVERY_TIMEOUT_ENV: str(config.discovery_timeout),
         FLINK_OPTIONS_ENV: json.dumps(dict(flink_options), sort_keys=True),
@@ -53,7 +52,6 @@ def job_environment(
 
 def _config(environment: Mapping[str, str]) -> FlytConfig:
     return FlytConfig(
-        cluster_mode=environment[CLUSTER_MODE_ENV],
         sidecar_command=environment[SIDECAR_COMMAND_ENV],
         discovery_timeout=int(environment[DISCOVERY_TIMEOUT_ENV]),
     )
@@ -61,12 +59,11 @@ def _config(environment: Mapping[str, str]) -> FlytConfig:
 
 def job_flink_config(environment: Mapping[str, str]) -> str:
     """The Flink ``config.yaml`` of the job that ``environment`` describes."""
-    config = _config(environment)
     flink_options = json.loads(environment[FLINK_OPTIONS_ENV])
     # A launcher without flyt reports no warnings, so the job always does.
-    for warning in flink_config_warnings(config, flink_options):
+    for warning in flink_config_warnings(flink_options):
         print(f"Flink configuration: {warning}", file=sys.stderr)
-    cluster = application_cluster if config.is_application_cluster else minicluster
+    cluster = application_cluster if cluster_mode(flink_options) is ClusterMode.APPLICATION else minicluster
     props = dict(cluster(flink_options).flink_config)
     # Only the job knows its interpreter: a bundled CPython lives in the sandbox.
     python = environment.get("PYTHON_BIN") or sys.executable

@@ -1,4 +1,4 @@
-"""Vanilla spec assembly for ``cluster_mode: application`` (and MiniCluster parity)."""
+"""Vanilla spec assembly for ``flyt.cluster-mode: application`` (and MiniCluster parity)."""
 
 import contextlib
 import importlib.util
@@ -38,10 +38,13 @@ def _op() -> OperationParams:
 def _app_config(**overrides) -> FlytConfig:
     base = dict(
         service_name="svc",
-        cluster_mode="application",
     )
     base.update(overrides)
-    base["flink_config_override"] = {"flyt.taskmanager.replicas": "2", **overrides.get("flink_config_override", {})}
+    base["flink_config_override"] = {
+        "flyt.cluster-mode": "application",
+        "flyt.taskmanager.replicas": "2",
+        **overrides.get("flink_config_override", {}),
+    }
     return FlytConfig(**base)
 
 
@@ -273,10 +276,9 @@ def test_every_task_runs_the_same_bootstrap_and_differs_by_its_role():
     assert {k: v for k, v in jm["environment"].items() if k in job_environment("", FlytConfig(), "", {})} == {
         "FLYT_COMMAND": "pipeline.py --x 1",
         "FLYT_SERVICE_NAME": "svc",
-        "FLYT_CLUSTER_MODE": "application",
         "FLYT_SIDECAR_COMMAND": "",
         "FLYT_DISCOVERY_TIMEOUT": "300",
-        "FLYT_FLINK_OPTIONS": '{"flyt.taskmanager.replicas": "2"}',
+        "FLYT_FLINK_OPTIONS": '{"flyt.cluster-mode": "application", "flyt.taskmanager.replicas": "2"}',
     }
 
 
@@ -317,7 +319,7 @@ def test_job_entry_point_writes_the_script_and_replaces_itself_with_it(monkeypat
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 @pytest.mark.parametrize("mode", ["minicluster", "application"])
 def test_rendered_run_scripts_are_valid_bash(mode, tmp_path):
-    cfg = _app_config(cluster_mode=mode, sidecar_command="echo 'a {b}' && sleep 1")
+    cfg = _app_config(flink_config_override={"flyt.cluster-mode": mode}, sidecar_command="echo 'a {b}' && sleep 1")
     if mode == "application":
         spec = _build(cfg)
     else:

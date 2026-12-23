@@ -21,7 +21,7 @@ def package_name(requirement: str) -> str:
 
 
 class ClusterMode(str, Enum):
-    """Topology of the Vanilla operation (``cluster_mode`` in the profile, ``flyt run --mode``)."""
+    """Topology of the Vanilla operation (the Flink option ``flyt.cluster-mode``, ``flyt run --mode``)."""
 
     MINICLUSTER = "minicluster"
     """One YT job; PyFlink starts JobManager and TaskManager inside the script's JVM."""
@@ -131,14 +131,6 @@ class FlytConfig:
     """
 
     # --- Cluster topology ---
-    cluster_mode: ClusterMode = ClusterMode.MINICLUSTER
-    """``minicluster``: one YT job runs the PyFlink script with an in-JVM MiniCluster (JobManager and
-    TaskManager share a single JVM). ``application``: a Flink application cluster with a
-    ``jobmanager`` task (one gang YT job) and a ``taskmanager`` task with ``flyt.taskmanager.replicas`` jobs.
-    The cluster's resources are Flink options (``flyt.*`` keys, ``taskmanager.memory.*``), see ``sizing`` and
-    ``application``.
-    """
-
     discovery_timeout: int = 300
     """Seconds a TaskManager waits for the JobManager YT job of its incarnation to advertise its RPC
     endpoint (``application`` mode); the default matches Flink's ``taskmanager.registration.timeout``.
@@ -192,11 +184,6 @@ class FlytConfig:
                 "layer_path": str(self.user_deps["layer_path"]).strip().rstrip("/"),
                 "runtime_python_packages": packages,
             }
-        mode = str(self.cluster_mode.value if isinstance(self.cluster_mode, ClusterMode) else self.cluster_mode or "")
-        try:
-            self.cluster_mode = ClusterMode(mode.strip().lower())
-        except ValueError as e:
-            raise ValueError(f"cluster_mode must be one of {[c.value for c in ClusterMode]}, got {mode!r}") from e
         # Positive integers; max_failed_job_count may also be None (resolved later from the mode).
         for name in (
             "discovery_timeout",
@@ -216,9 +203,7 @@ class FlytConfig:
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain dict (dataclass fields only)."""
-        data = asdict(self)
-        data["cluster_mode"] = self.cluster_mode.value
-        return data
+        return asdict(self)
 
     def to_yaml(self) -> str:
         """Serialize to YAML text."""
@@ -242,10 +227,6 @@ class FlytConfig:
                 stacklevel=2,
             )
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
-
-    @property
-    def is_application_cluster(self) -> bool:
-        return self.cluster_mode is ClusterMode.APPLICATION
 
 
 # Messages shared with validate_flyt_config row output

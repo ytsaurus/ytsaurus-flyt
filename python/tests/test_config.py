@@ -5,7 +5,7 @@ import tempfile
 
 import pytest
 
-from ytsaurus_flyt.config import ClusterMode, FlytConfig, require_layer_config
+from ytsaurus_flyt.config import FlytConfig, require_layer_config
 
 
 class TestFlytConfig:
@@ -172,32 +172,15 @@ def test_require_layer_config_missing_version():
 class TestClusterModeConfig:
     def test_defaults_are_minicluster(self):
         config = FlytConfig()
-        assert config.cluster_mode == "minicluster"
-        assert config.is_application_cluster is False
         assert config.discovery_timeout == 300
         assert config.max_failed_job_count is None
 
     def test_application_mode_normalizes(self):
-        config = FlytConfig(cluster_mode=" Application ", job_yt_proxy=" http://jobs ")
-        assert config.cluster_mode == "application"
-        assert config.is_application_cluster is True
+        config = FlytConfig(job_yt_proxy=" http://jobs ")
         assert config.job_yt_proxy == "http://jobs"
-
-    def test_invalid_cluster_mode(self):
-        with pytest.raises(ValueError, match="cluster_mode"):
-            FlytConfig(cluster_mode="session")
-
-    def test_cluster_mode_is_an_enum_that_round_trips_as_its_string(self):
-        config = FlytConfig(cluster_mode=ClusterMode.APPLICATION)
-        assert config.cluster_mode is ClusterMode.APPLICATION
-        assert FlytConfig(cluster_mode="application").cluster_mode is ClusterMode.APPLICATION
-        assert config.cluster_mode == "application"  # a str enum, comparable with the profile value
-        assert config.to_dict()["cluster_mode"] == "application"
-        assert "cluster_mode: application" in config.to_yaml()
 
     def test_from_yaml_application_fields(self):
         yaml_content = """
-cluster_mode: application
 discovery_timeout: 120
 """
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
@@ -205,11 +188,10 @@ discovery_timeout: 120
             f.flush()
             config = FlytConfig.from_yaml(f.name)
         os.unlink(f.name)
-        assert config.is_application_cluster
         assert config.discovery_timeout == 120
 
     def test_sidecar_command_is_kept_in_any_mode(self):
-        assert FlytConfig(cluster_mode="application", sidecar_command=" agent ").sidecar_command == "agent"
+        assert FlytConfig(sidecar_command=" agent ").sidecar_command == "agent"
         # a profile may carry it while --mode picks the topology per run; minicluster just ignores it
         assert FlytConfig(sidecar_command="agent").sidecar_command == "agent"
 
