@@ -6,15 +6,11 @@ import types
 
 import pytest
 
-from ytsaurus_flyt.sql import errors, result
+from ytsaurus_flyt.sql import errors
 from ytsaurus_flyt.sql import runner as r
 
 
-def test_runner_checks_its_options_before_a_query_starts(monkeypatch) -> None:
-    # the runner and the check of an option both parse a duration, which needs PyFlink
-    for module in (r, result):
-        monkeypatch.setattr(module, "parse_duration", lambda value: float(value.split()[0]))
-
+def test_runner_checks_its_options_before_a_query_starts() -> None:
     class Env:
         def __init__(self, options=None):
             self.options = dict(options or {})

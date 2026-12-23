@@ -12,13 +12,12 @@ from __future__ import annotations
 
 import math
 import os
-import re
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
 
 import yaml
 
 from ytsaurus_flyt.config import ClusterMode, FlytConfig
-from ytsaurus_flyt.models import JVM_OVERHEAD_MIN, MIB, parse_memory
+from ytsaurus_flyt.models import JVM_OVERHEAD_MIN, MIB, parse_duration, parse_memory
 
 if TYPE_CHECKING:
     from yt.wrapper import YtClient
@@ -259,25 +258,13 @@ def cluster_mode(user: Mapping[str, str]) -> ClusterMode:
         raise FlinkConfigError(f"{FLYT_CLUSTER_MODE_KEY} is {value!r}: one of {modes} is expected") from e
 
 
-# Seconds of the units of Flink's TimeUtils.parseDuration; a bare number is milliseconds.
-_DURATION_UNITS = {
-    **dict.fromkeys(("d", "day", "days"), 86400.0),
-    **dict.fromkeys(("h", "hour", "hours"), 3600.0),
-    **dict.fromkeys(("min", "m", "minute", "minutes"), 60.0),
-    **dict.fromkeys(("s", "sec", "secs", "second", "seconds"), 1.0),
-    **dict.fromkeys(("", "ms", "milli", "millis", "millisecond", "milliseconds"), 1e-3),
-    **dict.fromkeys(("µs", "micro", "micros", "microsecond", "microseconds"), 1e-6),
-    **dict.fromkeys(("ns", "nano", "nanos", "nanosecond", "nanoseconds"), 1e-9),
-}
-
-
 def registration_timeout(user: Mapping[str, str]) -> int:
     """Seconds of ``taskmanager.registration.timeout``, Flink's default unless set; at least one."""
-    raw = str(user.get(REGISTRATION_TIMEOUT_KEY) or DEFAULT_REGISTRATION_TIMEOUT).strip().lower()
-    match = re.fullmatch(r"(\d+)\s*(\D*)", raw)
-    if match is None or match.group(2) not in _DURATION_UNITS:
-        raise FlinkConfigError(f"{REGISTRATION_TIMEOUT_KEY} is not a duration such as '5 min' or '300 s': {raw!r}")
-    return max(math.ceil(int(match.group(1)) * _DURATION_UNITS[match.group(2)]), 1)
+    raw = str(user.get(REGISTRATION_TIMEOUT_KEY) or DEFAULT_REGISTRATION_TIMEOUT)
+    try:
+        return max(math.ceil(parse_duration(raw)), 1)
+    except ValueError as e:
+        raise FlinkConfigError(f"{REGISTRATION_TIMEOUT_KEY}: {e}") from e
 
 
 def flink_config_warnings(user: Mapping[str, str]) -> List[str]:

@@ -204,7 +204,7 @@ def test_registration_timeout_reads_flink_durations():
     assert registration_timeout({}) == 300
     for value, seconds in (("45 s", 45), ("2min", 120), ("1 h", 3600), ("90000", 90), ("1500 ms", 2), ("10 ms", 1)):
         assert registration_timeout({"taskmanager.registration.timeout": value}) == seconds
-    with pytest.raises(FlinkConfigError, match="taskmanager.registration.timeout is not a duration"):
+    with pytest.raises(FlinkConfigError, match="taskmanager.registration.timeout: 'soon' is not a duration"):
         registration_timeout({"taskmanager.registration.timeout": "soon"})
 
 

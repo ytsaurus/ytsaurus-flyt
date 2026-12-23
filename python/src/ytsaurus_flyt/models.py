@@ -34,6 +34,26 @@ def parse_memory(memory: Union[str, int]) -> int:
     return value * units[unit]
 
 
+# Seconds of the units of Flink's TimeUtils.parseDuration; a bare number is milliseconds.
+_DURATION_UNITS = {
+    **dict.fromkeys(("d", "day", "days"), 86400.0),
+    **dict.fromkeys(("h", "hour", "hours"), 3600.0),
+    **dict.fromkeys(("min", "m", "minute", "minutes"), 60.0),
+    **dict.fromkeys(("s", "sec", "secs", "second", "seconds"), 1.0),
+    **dict.fromkeys(("", "ms", "milli", "millis", "millisecond", "milliseconds"), 1e-3),
+    **dict.fromkeys(("µs", "micro", "micros", "microsecond", "microseconds"), 1e-6),
+    **dict.fromkeys(("ns", "nano", "nanos", "nanosecond", "nanoseconds"), 1e-9),
+}
+
+
+def parse_duration(value: str) -> float:
+    """Seconds of a Flink duration such as ``30 s`` or ``5 min``."""
+    match = re.fullmatch(r"(\d+)\s*(\D*)", value.strip().lower())
+    if match is None or match.group(2) not in _DURATION_UNITS:
+        raise ValueError(f"{value!r} is not a duration such as '5 min' or '300 s'")
+    return int(match.group(1)) * _DURATION_UNITS[match.group(2)]
+
+
 # Application-mode JobManager defaults: its load barely depends on the job (dispatcher, REST, blob
 # server, plan compilation). Its options are jobmanager.memory.process.size and flyt.jobmanager.cpu.cores.
 DEFAULT_JOBMANAGER_CPU = 2
