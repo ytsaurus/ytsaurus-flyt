@@ -172,29 +172,13 @@ def test_require_layer_config_missing_version():
 class TestClusterModeConfig:
     def test_defaults_are_minicluster(self):
         config = FlytConfig()
-        assert config.discovery_timeout == 300
         assert config.max_failed_job_count is None
 
     def test_application_mode_normalizes(self):
         config = FlytConfig(job_yt_proxy=" http://jobs ")
         assert config.job_yt_proxy == "http://jobs"
 
-    def test_from_yaml_application_fields(self):
-        yaml_content = """
-discovery_timeout: 120
-"""
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
-            f.write(yaml_content)
-            f.flush()
-            config = FlytConfig.from_yaml(f.name)
-        os.unlink(f.name)
-        assert config.discovery_timeout == 120
-
     def test_sidecar_command_is_kept_in_any_mode(self):
         assert FlytConfig(sidecar_command=" agent ").sidecar_command == "agent"
         # a profile may carry it while --mode picks the topology per run; minicluster just ignores it
         assert FlytConfig(sidecar_command="agent").sidecar_command == "agent"
-
-    def test_invalid_discovery_timeout(self):
-        with pytest.raises(ValueError, match="discovery_timeout"):
-            FlytConfig(discovery_timeout=0)

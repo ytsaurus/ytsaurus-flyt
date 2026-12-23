@@ -11,6 +11,7 @@ from ytsaurus_flyt.flink_conf import (
     flatten_flink_config,
     flink_config_warnings,
     load_flink_conf_file,
+    registration_timeout,
     render_flink_config_yaml,
     user_flink_config,
 )
@@ -197,6 +198,14 @@ def test_minicluster_warns_about_slots_per_role_jvm_opts_and_cluster_options():
     assert any("env.java.opts.taskmanager has no effect in minicluster" in w for w in mini)
     assert any("flyt.taskmanager.replicas has no effect in minicluster" in w for w in mini)
     assert flink_config_warnings({**APPLICATION, **user}) == []
+
+
+def test_registration_timeout_reads_flink_durations():
+    assert registration_timeout({}) == 300
+    for value, seconds in (("45 s", 45), ("2min", 120), ("1 h", 3600), ("90000", 90), ("1500 ms", 2), ("10 ms", 1)):
+        assert registration_timeout({"taskmanager.registration.timeout": value}) == seconds
+    with pytest.raises(FlinkConfigError, match="taskmanager.registration.timeout is not a duration"):
+        registration_timeout({"taskmanager.registration.timeout": "soon"})
 
 
 def test_cluster_mode_is_a_flink_option():

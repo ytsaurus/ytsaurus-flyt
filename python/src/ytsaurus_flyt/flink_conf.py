@@ -10,7 +10,9 @@ read it in ``application`` mode, the MiniCluster gets it as the script's context
 
 from __future__ import annotations
 
+import math
 import os
+import re
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
 
 import yaml
@@ -41,6 +43,9 @@ FLYT_TM_CPU_KEY = "flyt.taskmanager.cpu.cores"
 FLYT_TM_REPLICAS_KEY = "flyt.taskmanager.replicas"
 # The topology of the operation: a value of ClusterMode, minicluster when absent.
 FLYT_CLUSTER_MODE_KEY = "flyt.cluster-mode"
+# Flink's own limit of a TaskManager's registration; flyt waits as long for the JobManager's address before it.
+REGISTRATION_TIMEOUT_KEY = "taskmanager.registration.timeout"
+DEFAULT_REGISTRATION_TIMEOUT = "5 min"
 # jvm-overhead.min/max/fraction under each role's prefix: flyt sets min unless the user bounds the overhead.
 _JVM_OVERHEAD_KEYS = ("jvm-overhead.min", "jvm-overhead.max", "jvm-overhead.fraction")
 # Keys flyt sets itself plus the overhead; any other memory key of the role turns flyt's memory defaults off.
@@ -252,6 +257,27 @@ def cluster_mode(user: Mapping[str, str]) -> ClusterMode:
     except ValueError as e:
         modes = ", ".join(mode.value for mode in ClusterMode)
         raise FlinkConfigError(f"{FLYT_CLUSTER_MODE_KEY} is {value!r}: one of {modes} is expected") from e
+
+
+# Seconds of the units of Flink's TimeUtils.parseDuration; a bare number is milliseconds.
+_DURATION_UNITS = {
+    **dict.fromkeys(("d", "day", "days"), 86400.0),
+    **dict.fromkeys(("h", "hour", "hours"), 3600.0),
+    **dict.fromkeys(("min", "m", "minute", "minutes"), 60.0),
+    **dict.fromkeys(("s", "sec", "secs", "second", "seconds"), 1.0),
+    **dict.fromkeys(("", "ms", "milli", "millis", "millisecond", "milliseconds"), 1e-3),
+    **dict.fromkeys(("µs", "micro", "micros", "microsecond", "microseconds"), 1e-6),
+    **dict.fromkeys(("ns", "nano", "nanos", "nanosecond", "nanoseconds"), 1e-9),
+}
+
+
+def registration_timeout(user: Mapping[str, str]) -> int:
+    """Seconds of ``taskmanager.registration.timeout``, Flink's default unless set; at least one."""
+    raw = str(user.get(REGISTRATION_TIMEOUT_KEY) or DEFAULT_REGISTRATION_TIMEOUT).strip().lower()
+    match = re.fullmatch(r"(\d+)\s*(\D*)", raw)
+    if match is None or match.group(2) not in _DURATION_UNITS:
+        raise FlinkConfigError(f"{REGISTRATION_TIMEOUT_KEY} is not a duration such as '5 min' or '300 s': {raw!r}")
+    return max(math.ceil(int(match.group(1)) * _DURATION_UNITS[match.group(2)]), 1)
 
 
 def flink_config_warnings(user: Mapping[str, str]) -> List[str]:

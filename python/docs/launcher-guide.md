@@ -25,8 +25,8 @@ The service field `version` (1 today) is there for incompatible changes of the d
 | `pre_built_layer_paths` | the base layers instead, when set |
 | `flink_config_override`, `base_flink_conf_path` | Flink options of every run. The launcher reads the file (a Flink `config.yaml`, nested or flat keys), lays the keys of `flink_config_override` over it and passes the flat result as `FLYT_FLINK_OPTIONS` |
 | `jar_scan_folder`, `runtime_jar_basenames`, `extra_file_paths` | files of every task: the latest `<basename>-<version>.jar` of each basename in the folder, and the listed files |
-| `sidecar_command`, `discovery_timeout` | `FLYT_SIDECAR_COMMAND`, `FLYT_DISCOVERY_TIMEOUT` (empty and 300 when absent) |
-| `job_yt_proxy` | `FLYT_YT_PROXY`: an HTTP proxy address the jobs can reach. A launcher that talks to YT through such a proxy may pass its own when the field is absent |
+| `sidecar_command` | `FLYT_SIDECAR_COMMAND` (empty when absent) |
+| `job_yt_proxy` | `FLYT_YT_PROXY`: an HTTP proxy address the jobs can reach. A launcher that talks to YT through such a proxy may pass its own when the field is absent; one that has no such address needs the field for `application` mode |
 | `max_failed_job_count` | the operation's limit; flyt's default is 10, or `max(10, 5 * flyt.taskmanager.replicas)` in `application` mode |
 | `extra_environment`, `network_project` | passed to every task as they are |
 
@@ -51,7 +51,6 @@ The service field `version` (1 today) is there for incompatible changes of the d
 | `FLYT_COMMAND` | the job's command line, see [The job](#the-job) |
 | `FLYT_SERVICE_NAME` | the name of the service |
 | `FLYT_SIDECAR_COMMAND` | the sidecar's command line, may be empty |
-| `FLYT_DISCOVERY_TIMEOUT` | seconds, an integer |
 | `FLYT_FLINK_OPTIONS` | JSON, a flat mapping of strings: the Flink options of the run, `flyt.cluster-mode` among them, e.g. the environment's with those of one query over them |
 | `FLYT_ROLE` | `jobmanager` or `taskmanager`, as the task is named; unset in `minicluster` mode |
 | `FLYT_SQUASHFS_LAYERS` | the layers that travel as files, see above |

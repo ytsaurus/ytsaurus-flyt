@@ -3,7 +3,7 @@
 It writes the Flink ``config.yaml`` and the run script of the job's role, and replaces itself with the script. The job
 comes from the environment, set by whatever built the operation, flyt or another launcher (docs/launcher-guide.md):
 
-* ``FLYT_COMMAND``, ``FLYT_SERVICE_NAME``, ``FLYT_SIDECAR_COMMAND``, ``FLYT_DISCOVERY_TIMEOUT``
+* ``FLYT_COMMAND``, ``FLYT_SERVICE_NAME``, ``FLYT_SIDECAR_COMMAND``
   and ``FLYT_FLINK_OPTIONS`` (JSON, with the cluster mode among them): :func:`job_environment`;
 * ``FLYT_ROLE``: ``jobmanager`` or ``taskmanager`` in application mode, unset for the MiniCluster job.
 
@@ -31,7 +31,6 @@ from ytsaurus_flyt.run_script import FLINK_CONF_FILENAME, build_run_script
 COMMAND_ENV = "FLYT_COMMAND"
 SERVICE_NAME_ENV = "FLYT_SERVICE_NAME"
 SIDECAR_COMMAND_ENV = "FLYT_SIDECAR_COMMAND"
-DISCOVERY_TIMEOUT_ENV = "FLYT_DISCOVERY_TIMEOUT"
 FLINK_OPTIONS_ENV = "FLYT_FLINK_OPTIONS"
 FLYT_ROLE_ENV = "FLYT_ROLE"
 RUN_SCRIPT_FILENAME = "flyt_job.sh"
@@ -45,16 +44,12 @@ def job_environment(
         COMMAND_ENV: job_command,
         SERVICE_NAME_ENV: service_name,
         SIDECAR_COMMAND_ENV: config.sidecar_command,
-        DISCOVERY_TIMEOUT_ENV: str(config.discovery_timeout),
         FLINK_OPTIONS_ENV: json.dumps(dict(flink_options), sort_keys=True),
     }
 
 
 def _config(environment: Mapping[str, str]) -> FlytConfig:
-    return FlytConfig(
-        sidecar_command=environment[SIDECAR_COMMAND_ENV],
-        discovery_timeout=int(environment[DISCOVERY_TIMEOUT_ENV]),
-    )
+    return FlytConfig(sidecar_command=environment[SIDECAR_COMMAND_ENV])
 
 
 def job_flink_config(environment: Mapping[str, str]) -> str:
@@ -83,6 +78,7 @@ def job_script(environment: Mapping[str, str]) -> str:
         _config(environment),
         environment[SERVICE_NAME_ENV],
         role=environment.get(FLYT_ROLE_ENV) or None,
+        flink_options=json.loads(environment[FLINK_OPTIONS_ENV]),
     )
 
 

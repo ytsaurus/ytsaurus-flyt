@@ -36,6 +36,7 @@ REMOVED_PROFILE_KEYS = {
     "java_home": "the base layer bundles a JRE; for another Java set JAVA_HOME in extra_environment",
     "embed_squashfs_layer_jar_basenames": "list the JARs in runtime_jar_basenames",
     "cluster_mode": "set the Flink option flyt.cluster-mode in flink_config_override",
+    "discovery_timeout": "set the Flink option taskmanager.registration.timeout in flink_config_override",
 }
 
 

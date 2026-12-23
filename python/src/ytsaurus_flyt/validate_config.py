@@ -16,7 +16,14 @@ from ytsaurus_flyt.config import (
     FlytConfig,
 )
 from ytsaurus_flyt.container_runtime import get_container_runtime_command
-from ytsaurus_flyt.flink_conf import FLYT_CLUSTER_MODE_KEY, cluster_mode, flink_config_warnings, user_flink_config
+from ytsaurus_flyt.flink_conf import (
+    FLYT_CLUSTER_MODE_KEY,
+    REGISTRATION_TIMEOUT_KEY,
+    cluster_mode,
+    flink_config_warnings,
+    registration_timeout,
+    user_flink_config,
+)
 from ytsaurus_flyt.layer_builder import (
     base_layer_path,
     flyt_bootstrap_path,
@@ -72,12 +79,17 @@ def _cluster_rows(config: FlytConfig, user: Dict[str, str]) -> List[_Row]:
     try:
         mode = cluster_mode(user).value
         cluster = flink_cluster(user)
+        timeout = registration_timeout(user)
     except ValueError as e:
         return [(FLYT_CLUSTER_MODE_KEY, False, str(e))]
     if isinstance(cluster, ApplicationCluster):
         return [
             (FLYT_CLUSTER_MODE_KEY, True, f"{mode}: {cluster.resources.summary()}"),
-            ("discovery_timeout", True, f"{config.discovery_timeout}s for TaskManagers to find the JobManager"),
+            (
+                REGISTRATION_TIMEOUT_KEY,
+                True,
+                f"{timeout}s for TaskManagers to find the JobManager",
+            ),
         ]
     return [(FLYT_CLUSTER_MODE_KEY, True, f"{mode}: one TaskManager ({cluster.cpu} cpu, {cluster.memory // MIB}m)")]
 

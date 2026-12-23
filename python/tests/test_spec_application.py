@@ -150,9 +150,10 @@ def test_application_sidecar_command_runs_on_both_roles():
     assert "FLYT_SIDECAR_COMMAND=''" in without
 
 
-def test_application_taskmanager_script_uses_configured_discovery_timeout():
-    tm_cmd = _script(_build(_app_config(discovery_timeout=45))["tasks"][TASKMANAGER_TASK])
-    assert "--timeout 45" in tm_cmd
+def test_application_taskmanager_waits_for_the_jobmanager_up_to_the_registration_timeout():
+    assert "--timeout 300" in _script(_build(_app_config())["tasks"][TASKMANAGER_TASK])
+    cfg = _app_config(flink_config_override={"taskmanager.registration.timeout": "45 s"})
+    assert "--timeout 45" in _script(_build(cfg)["tasks"][TASKMANAGER_TASK])
 
 
 def test_application_jobmanager_script_leaves_the_operation_to_complete_by_itself():
@@ -212,7 +213,6 @@ def test_minicluster_spec_is_unchanged_by_application_fields():
     with_app_fields = _minicluster_spec(
         FlytConfig(
             **base,
-            discovery_timeout=60,
             sidecar_command="agent",
             job_yt_proxy="http://jobs-proxy",
         )
@@ -221,7 +221,7 @@ def test_minicluster_spec_is_unchanged_by_application_fields():
     task = plain["tasks"][MINICLUSTER_TASK]
     # the fields travel with the job, and its script ignores them
     assert _script(with_app_fields["tasks"][MINICLUSTER_TASK]) == _script(task)
-    for name in ("FLYT_DISCOVERY_TIMEOUT", "FLYT_SIDECAR_COMMAND"):
+    for name in ("FLYT_SIDECAR_COMMAND",):
         with_app_fields["tasks"][MINICLUSTER_TASK]["environment"][name] = task["environment"][name]
     assert with_app_fields == plain
     assert "restart_completed_jobs" not in task  # exit 0 ends the operation in every mode
@@ -277,7 +277,6 @@ def test_every_task_runs_the_same_bootstrap_and_differs_by_its_role():
         "FLYT_COMMAND": "pipeline.py --x 1",
         "FLYT_SERVICE_NAME": "svc",
         "FLYT_SIDECAR_COMMAND": "",
-        "FLYT_DISCOVERY_TIMEOUT": "300",
         "FLYT_FLINK_OPTIONS": '{"flyt.cluster-mode": "application", "flyt.taskmanager.replicas": "2"}',
     }
 

@@ -31,6 +31,8 @@ def test_profile_with_removed_fields_is_rejected():
         profile_dict_to_flyt_config({"proxy": "http://x", "runtime_python_packages": ["apache-flink==1.20.1"]})
     with pytest.raises(ValueError, match="cluster_mode: set the Flink option flyt.cluster-mode"):
         profile_dict_to_flyt_config({"proxy": "http://x", "cluster_mode": "application"})
+    with pytest.raises(ValueError, match="discovery_timeout: set the Flink option taskmanager.registration.timeout"):
+        profile_dict_to_flyt_config({"proxy": "http://x", "discovery_timeout": 120})
 
 
 def test_unknown_profile_fields_are_reported(caplog):

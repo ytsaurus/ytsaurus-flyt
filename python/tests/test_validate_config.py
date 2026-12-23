@@ -22,7 +22,7 @@ def test_validate_prints_the_application_cluster():
     ((ok, msg),) = _named(rows, "flyt.cluster-mode")
     assert ok is True
     assert "2 TaskManager(s) x 4 slot(s) (4 cpu, 16384m JVM each), parallelism.default 8" in msg
-    assert _named(rows, "discovery_timeout")
+    assert _named(rows, "taskmanager.registration.timeout")
 
 
 def test_validate_defaults_to_flyt_taskmanager_size():
@@ -30,7 +30,7 @@ def test_validate_defaults_to_flyt_taskmanager_size():
     assert "x 2 slot(s) (2 cpu, 4096m JVM each)" in _named(rows, "flyt.cluster-mode")[0][1]
     rows = validate_flyt_config(FlytConfig())
     assert _named(rows, "flyt.cluster-mode") == [(True, "minicluster: one TaskManager (2 cpu, 4096m)")]
-    assert not _named(rows, "discovery_timeout")
+    assert not _named(rows, "taskmanager.registration.timeout")
 
 
 def test_validate_minicluster_sized_as_one_taskmanager():

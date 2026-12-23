@@ -131,13 +131,6 @@ class FlytConfig:
     """
 
     # --- Cluster topology ---
-    discovery_timeout: int = 300
-    """Seconds a TaskManager waits for the JobManager YT job of its incarnation to advertise its RPC
-    endpoint (``application`` mode); the default matches Flink's ``taskmanager.registration.timeout``.
-    On timeout the TaskManager YT job fails and YT restarts it, so a JobManager that never gets
-    scheduled eventually fails the operation via ``max_failed_job_count``.
-    """
-
     sidecar_command: str = ""
     """Shell command started in the background in every ``application``-mode job (JobManager and
     TaskManagers) right before Flink, from the service directory with the job environment and
@@ -185,10 +178,7 @@ class FlytConfig:
                 "runtime_python_packages": packages,
             }
         # Positive integers; max_failed_job_count may also be None (resolved later from the mode).
-        for name in (
-            "discovery_timeout",
-            "max_failed_job_count",
-        ):
+        for name in ("max_failed_job_count",):
             value = getattr(self, name)
             if value is None and name == "max_failed_job_count":
                 continue
