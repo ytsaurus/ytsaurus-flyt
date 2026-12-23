@@ -338,7 +338,7 @@ def test_run_application_flags_override_profile_config(monkeypatch, tmp_path: Pa
     )
     assert result.exit_code == 0, result.output
     cfg = captured["config"]
-    assert cfg.flink_config_override == {
+    assert cfg.flink_config == {
         "flyt.cluster-mode": "application",
         "flyt.taskmanager.replicas": "3",
         "flyt.jobmanager.cpu.cores": "4",
@@ -356,7 +356,7 @@ def test_run_taskmanagers_is_shorthand_for_the_replicas_option(monkeypatch, tmp_
     args = ["run", "--mode", "application", "--taskmanagers", "5", "--wheel", "svc.whl", "x.py"]
     result = CliRunner().invoke(cli, args, catch_exceptions=False)
     assert result.exit_code == 0, result.output
-    assert captured["config"].flink_config_override == {
+    assert captured["config"].flink_config == {
         "flyt.cluster-mode": "application",
         "flyt.taskmanager.replicas": "5",
     }
@@ -372,7 +372,7 @@ def test_run_without_mode_flag_keeps_the_mode_of_the_profile(monkeypatch, tmp_pa
     profiles = tmp_path / "profiles"
     profiles.mkdir(parents=True)
     (profiles / "p1.yaml").write_text(
-        "proxy: http://cluster.example:80\npool: default\nflink_config_override:\n  flyt.cluster-mode: application\n",
+        "proxy: http://cluster.example:80\npool: default\nflink_config:\n  flyt.cluster-mode: application\n",
         encoding="utf-8",
     )
     (tmp_path / "active").write_text("p1\n", encoding="utf-8")
@@ -382,7 +382,7 @@ def test_run_without_mode_flag_keeps_the_mode_of_the_profile(monkeypatch, tmp_pa
 
     result = CliRunner().invoke(cli, ["run", "--wheel", "svc.whl", "x.py"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
-    assert captured["config"].flink_config_override == {"flyt.cluster-mode": "application"}
+    assert captured["config"].flink_config == {"flyt.cluster-mode": "application"}
 
     args = ["run", "--mode", "application", "-D", "flyt.cluster-mode=minicluster", "--wheel", "svc.whl", "x.py"]
     result = CliRunner().invoke(cli, args)
@@ -406,7 +406,7 @@ def _run_capturing(monkeypatch, tmp_path: Path, profile_body: str, args: list) -
     return captured
 
 
-_FLINK_PROFILE = "base_flink_conf_path: ./profile.yaml\nflink_config_override:\n  pipeline.name: profile\n  a: '1'\n"
+_FLINK_PROFILE = "base_flink_conf_path: ./profile.yaml\nflink_config:\n  pipeline.name: profile\n  a: '1'\n"
 
 
 @pytest.mark.parametrize("mode", ["minicluster", "application"])
@@ -416,14 +416,14 @@ def test_run_dynamic_flink_options_go_over_the_profile_in_both_modes(monkeypatch
     )
     cfg = captured["config"]
     assert cfg.base_flink_conf_path == "./profile.yaml"
-    assert cfg.flink_config_override == {"flyt.cluster-mode": mode, "pipeline.name": "run", "a": "1", "b": "x=y"}
+    assert cfg.flink_config == {"flyt.cluster-mode": mode, "pipeline.name": "run", "a": "1", "b": "x=y"}
 
 
 def test_run_flink_conf_replaces_the_profile_flink_configuration(monkeypatch, tmp_path: Path) -> None:
     captured = _run_capturing(monkeypatch, tmp_path, _FLINK_PROFILE, ["--flink-conf", "//conf.yaml", "-D", "b=2"])
     cfg = captured["config"]
     assert cfg.base_flink_conf_path == "//conf.yaml"
-    assert cfg.flink_config_override == {"b": "2"}
+    assert cfg.flink_config == {"b": "2"}
 
 
 def test_run_reports_configuration_and_missing_layer_errors_as_messages(monkeypatch, tmp_path: Path) -> None:
@@ -493,7 +493,7 @@ def test_run_takes_the_cluster_environment_under_the_profile(monkeypatch, tmp_pa
                 "pool": "mine",
                 "jar_scan_folder": "",  # an empty value does not hide the environment's
                 "extra_environment": {"MY": "1"},
-                "flink_config_override": {"taskmanager.memory.process.size": "8g"},
+                "flink_config": {"taskmanager.memory.process.size": "8g"},
             }
         ),
         encoding="utf-8",
@@ -507,7 +507,7 @@ def test_run_takes_the_cluster_environment_under_the_profile(monkeypatch, tmp_pa
             "runtime_python_version": "3.10",
             "jar_scan_folder": "//sys/flink/libraries",
             "extra_environment": {"JAVA_HOME": "/opt/jdk11"},
-            "flink_config_override": {"taskmanager.memory.process.size": "4g", "flyt.taskmanager.cpu.cores": "2"},
+            "flink_config": {"taskmanager.memory.process.size": "4g", "flyt.taskmanager.cpu.cores": "2"},
         }
     )
     captured = {}
@@ -521,7 +521,7 @@ def test_run_takes_the_cluster_environment_under_the_profile(monkeypatch, tmp_pa
     assert cfg.runtime_python_version == "3.10"
     assert cfg.jar_scan_folder == "//sys/flink/libraries"
     assert cfg.extra_environment == {"JAVA_HOME": "/opt/jdk11", "MY": "1"}
-    assert cfg.flink_config_override == {"taskmanager.memory.process.size": "8g", "flyt.taskmanager.cpu.cores": "2"}
+    assert cfg.flink_config == {"taskmanager.memory.process.size": "8g", "flyt.taskmanager.cpu.cores": "2"}
     assert captured["pool"] == "mine"
 
 
@@ -608,7 +608,7 @@ def test_run_sql_script_launches_the_sql_runner_of_the_package(monkeypatch, tmp_
     result = CliRunner().invoke(cli, args, catch_exceptions=False)
     assert result.exit_code == 0, result.output
     assert captured["job_command"] == "-m ytsaurus_flyt.sql.runner ../script.sql --row-limit 5"
-    assert captured["config"].flink_config_override == {"flyt.cluster-mode": "application"}
+    assert captured["config"].flink_config == {"flyt.cluster-mode": "application"}
     # no service wheel: the runner comes with the flyt layer, the script is a file of the operation
     assert captured["config"].extra_file_paths == [script]
     assert captured["config"].service_name == "flyt_sql_job"

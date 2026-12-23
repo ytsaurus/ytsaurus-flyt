@@ -19,7 +19,7 @@ The cluster's YT resources are Flink options, set like any Flink key: `flyt.task
 `flyt validate` resolves the cluster the way `flyt run` does and prints its sizes.
 
 ```yaml
-flink_config_override:
+flink_config:
   flyt.cluster-mode: application
   flyt.taskmanager.replicas: "3"
   flyt.taskmanager.cpu.cores: "4"           # every TaskManager: 4 cpu (4 slots)

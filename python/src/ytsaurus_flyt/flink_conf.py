@@ -1,7 +1,7 @@
 """Flink ``config.yaml`` of a flyt job, the same mechanism in both cluster modes.
 
 Layers, later wins: flyt's defaults (partly per mode), the user's Flink configuration
-(``base_flink_conf_path``, ``flink_config_override``, ``flyt run -D``), then the keys flyt owns.
+(``base_flink_conf_path``, ``flink_config``, ``flyt run -D``), then the keys flyt owns.
 This module holds what both modes share; :mod:`ytsaurus_flyt.application` and :mod:`ytsaurus_flyt.minicluster`
 build their ``config.yaml`` from it.
 The result is written to ``flink/conf/config.yaml`` of every YT job: the JobManager and TaskManagers
@@ -148,10 +148,10 @@ def load_flink_conf_file(path: str, yt_client: Optional[YtClient] = None) -> Dic
 
 
 def user_flink_config(config: FlytConfig, yt_client: Optional[YtClient] = None) -> Dict[str, str]:
-    """The user's Flink options as one mapping: ``flink_config_override`` over the ``base_flink_conf_path``
+    """The user's Flink options as one mapping: ``flink_config`` over the ``base_flink_conf_path``
     file. Everything that reads Flink keys goes through this merge."""
     merged = load_flink_conf_file(config.base_flink_conf_path, yt_client) if config.base_flink_conf_path else {}
-    merged.update(config.flink_config_override)
+    merged.update(config.flink_config)
     return merged
 
 

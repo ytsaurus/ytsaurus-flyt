@@ -436,7 +436,7 @@ def _parse_flink_options(options: Tuple[str, ...]) -> Dict[str, str]:
     "base_flink_conf_path",
     default=None,
     help="Flink config.yaml (local file or Cypress //path) for this run, in both modes; replaces the profile's "
-    "base_flink_conf_path and flink_config_override, flyt defaults still apply underneath.",
+    "base_flink_conf_path and flink_config, flyt defaults still apply underneath.",
 )
 @click.option(
     "-D",
@@ -444,7 +444,7 @@ def _parse_flink_options(options: Tuple[str, ...]) -> Dict[str, str]:
     multiple=True,
     metavar="KEY=VALUE",
     help="Flink option for this run, in both modes, repeatable; applied over every other layer "
-    "(flyt defaults, the Flink config file, flink_config_override).",
+    "(flyt defaults, the Flink config file, flink_config).",
 )
 @click.option("--wheel", "wheel_path", default=None)
 @click.option("--source-dir", "source_dir", default=None)
@@ -489,7 +489,7 @@ def run(
     if base_flink_conf_path is not None:
         # The file replaces the profile's whole Flink configuration for this run.
         cluster_overrides["base_flink_conf_path"] = base_flink_conf_path
-        cluster_overrides["flink_config_override"] = {}
+        cluster_overrides["flink_config"] = {}
     run_options = _parse_flink_options(flink_options)
     if cluster_mode is not None:
         if FLYT_CLUSTER_MODE_KEY in run_options:
@@ -500,8 +500,8 @@ def run(
             raise click.UsageError(f"--taskmanagers and -D {FLYT_TM_REPLICAS_KEY} set the same option; pass one")
         run_options[FLYT_TM_REPLICAS_KEY] = str(taskmanagers)
     if run_options:
-        base = cluster_overrides.get("flink_config_override", cfg.flink_config_override)
-        cluster_overrides["flink_config_override"] = {**base, **run_options}
+        base = cluster_overrides.get("flink_config", cfg.flink_config)
+        cluster_overrides["flink_config"] = {**base, **run_options}
     if cluster_overrides:
         try:
             cfg = dataclasses.replace(cfg, **cluster_overrides)

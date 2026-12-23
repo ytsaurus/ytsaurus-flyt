@@ -142,12 +142,12 @@ class FlytConfig:
     # --- Flink configuration (both modes) ---
     base_flink_conf_path: str = ""
     """Flink ``config.yaml`` (nested or flat keys): a local file or a Cypress file (``//...``). Merged over
-    flyt's defaults and under :attr:`flink_config_override`; the result is written to ``flink/conf/config.yaml``
+    flyt's defaults and under :attr:`flink_config`; the result is written to ``flink/conf/config.yaml``
     of every YT job. The JobManager and TaskManagers read it in ``application`` mode, the MiniCluster gets
     it as the script's context configuration, and options the script sets in code win in both modes.
     """
 
-    flink_config_override: Dict[str, str] = field(default_factory=dict)
+    flink_config: Dict[str, str] = field(default_factory=dict)
     """Flink options applied over :attr:`base_flink_conf_path`; ``flyt run -D KEY=VALUE`` goes over both."""
 
     def __post_init__(self) -> None:
@@ -185,7 +185,7 @@ class FlytConfig:
             if value is None or int(value) < 1:
                 raise ValueError(f"{name} must be >= 1, got {value!r}")
             setattr(self, name, int(value))
-        self.flink_config_override = {str(k): str(v) for k, v in (self.flink_config_override or {}).items()}
+        self.flink_config = {str(k): str(v) for k, v in (self.flink_config or {}).items()}
         self.base_flink_conf_path = (self.base_flink_conf_path or "").strip()
         self.job_yt_proxy = (self.job_yt_proxy or "").strip()
         self.sidecar_command = (self.sidecar_command or "").strip()

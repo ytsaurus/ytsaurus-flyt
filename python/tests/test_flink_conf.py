@@ -218,7 +218,7 @@ def test_cluster_mode_is_a_flink_option():
 def test_user_flink_config_layers_override_over_the_file(tmp_path):
     conf = tmp_path / "flink.yaml"
     conf.write_text("taskmanager:\n  numberOfTaskSlots: 4\npipeline.name: from-file\nexecution.attached: true\n")
-    cfg = _config(base_flink_conf_path=str(conf), flink_config_override={"pipeline.name": "override"})
+    cfg = _config(base_flink_conf_path=str(conf), flink_config={"pipeline.name": "override"})
     assert user_flink_config(cfg) == {
         "taskmanager.numberOfTaskSlots": "4",
         "pipeline.name": "override",
