@@ -73,6 +73,10 @@ def test_load_environment_reads_the_document_and_checks_it():
     yt.get.return_value = {"version": 2}
     with pytest.raises(ValueError, match="needs a newer flyt"):
         load_environment(yt, "//home/e")
+    # the Flink configuration file is a field of a profile only
+    yt.get.return_value = {"base_flink_conf_path": "//home/conf.yaml"}
+    with pytest.raises(ValueError, match="Cluster environment //home/e has fields only a profile may have"):
+        load_environment(yt, "//home/e")
 
 
 def test_apply_environment_lets_the_profile_win_and_merges_mappings():

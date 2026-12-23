@@ -7,12 +7,12 @@ A flyt job is configured the same way in both cluster modes: the same profile fi
 Layers, later wins:
 
 1. flyt's defaults (below);
-2. `base_flink_conf_path`: a Flink `config.yaml`, local file or `//cypress/path`, nested or flat keys;
+2. `base_flink_conf_path` of the profile: a Flink `config.yaml`, local file or `//cypress/path`, nested or flat keys; the cluster environment may not have this field;
 3. `flink_config_override`: Flink keys in the profile, over those of the [cluster environment](../README.md#cluster-environment);
 4. `flyt run -D KEY=VALUE`, repeatable;
 5. what the pipeline sets in code (`t_env.get_config().set(...)`), for the options Flink reads when the job is submitted: parallelism, checkpointing, `pipeline.*`, `table.*`. Cluster options (memory, slots, metrics reporters, JVM flags) are read when the processes start, before the script runs, and belong in the Flink configuration.
 
-`flyt run --flink-conf FILE` replaces the whole configured Flink configuration (`base_flink_conf_path` and `flink_config_override`, the cluster environment's included) for one run; `-D` of the same command still applies over the file.
+`flyt run --flink-conf FILE` replaces the whole configured Flink configuration (`base_flink_conf_path` and `flink_config_override`, that of the cluster environment included) for one run; `-D` of the same command still applies over the file.
 
 ```bash
 flyt run --flink-conf ./flink-config.yaml \

@@ -24,6 +24,8 @@ ENVIRONMENT_VERSION = 1
 # Keys of the document that are not profile fields. flyt_version is for launchers without a flyt of their own:
 # the version of the flyt layer they take.
 ENVIRONMENT_META_KEYS = frozenset({"version", "flyt_version"})
+# Profile fields a cluster environment may not have, with what to use there.
+PROFILE_ONLY_KEYS = {"base_flink_conf_path": "list the cluster's Flink options in flink_config_override"}
 
 # Fields flyt no longer reads, with what replaces them; a profile that still has one is rejected.
 REMOVED_PROFILE_KEYS = {
@@ -129,6 +131,12 @@ def _reject_removed_fields(data: Dict[str, Any], source: str) -> None:
         raise ValueError(f"{source} has fields flyt no longer reads. " + "; ".join(removed))
 
 
+def _reject_profile_only_fields(data: Dict[str, Any], source: str) -> None:
+    found = [f"{k}: {hint}" for k, hint in PROFILE_ONLY_KEYS.items() if k in data]
+    if found:
+        raise ValueError(f"{source} has fields only a profile may have. " + "; ".join(found))
+
+
 def dict_to_flyt_config(data: Dict[str, Any]) -> FlytConfig:
     """Build FlytConfig from a dict (only known fields)."""
     _reject_removed_fields(data, "The profile")
@@ -176,6 +184,7 @@ def load_environment(yt_client: YtClient, path: Optional[str]) -> Dict[str, Any]
     if int(data.get("version", ENVIRONMENT_VERSION)) > ENVIRONMENT_VERSION:
         raise ValueError(f"Cluster environment {path} has version {data['version']}: it needs a newer flyt")
     _reject_removed_fields(data, f"Cluster environment {path}")
+    _reject_profile_only_fields(data, f"Cluster environment {path}")
     return data
 
 
@@ -194,6 +203,7 @@ def environment_document(data: Dict[str, Any]) -> Dict[str, Any]:
     """Validate the fields of a cluster environment and return the document to store."""
     fields = {k: v for k, v in data.items() if k not in ENVIRONMENT_META_KEYS}
     _reject_removed_fields(fields, "The environment file")
+    _reject_profile_only_fields(fields, "The environment file")
     unknown = sorted(set(fields) - set(FlytConfig.__dataclass_fields__))
     if unknown:
         raise ValueError(f"Not fields of a cluster environment: {unknown}")
