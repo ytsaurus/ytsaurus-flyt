@@ -424,6 +424,12 @@ def test_run_flink_conf_replaces_the_profile_flink_configuration(monkeypatch, tm
     cfg = captured["config"]
     assert cfg.base_flink_conf_path == "//conf.yaml"
     assert cfg.flink_config == {"b": "2"}
+    # the mode of the profile goes with its other options, the one of the run stays
+    profile = _FLINK_PROFILE + "  flyt.cluster-mode: application\n"
+    args = ["--flink-conf", "//conf.yaml"]
+    assert _run_capturing(monkeypatch, tmp_path / "profile", profile, args)["config"].flink_config == {}
+    captured = _run_capturing(monkeypatch, tmp_path / "run", profile, [*args, "--mode", "application"])
+    assert captured["config"].flink_config == {"flyt.cluster-mode": "application"}
 
 
 def test_run_reports_configuration_and_missing_layer_errors_as_messages(monkeypatch, tmp_path: Path) -> None:

@@ -154,6 +154,8 @@ def test_application_taskmanager_waits_for_the_jobmanager_up_to_the_registration
     assert "--timeout 300" in _script(_build(_app_config())["tasks"][TASKMANAGER_TASK])
     cfg = _app_config(flink_config={"taskmanager.registration.timeout": "45 s"})
     assert "--timeout 45" in _script(_build(cfg)["tasks"][TASKMANAGER_TASK])
+    with pytest.raises(FlinkConfigError, match="taskmanager.registration.timeout: 'soon' is not a duration"):
+        _build(_app_config(flink_config={"taskmanager.registration.timeout": "soon"}))
 
 
 def test_application_jobmanager_script_leaves_the_operation_to_complete_by_itself():

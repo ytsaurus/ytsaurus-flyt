@@ -12,7 +12,7 @@ Layers, later wins:
 4. `flyt run -D KEY=VALUE`, repeatable;
 5. what the pipeline sets in code (`t_env.get_config().set(...)`), for the options Flink reads when the job is submitted: parallelism, checkpointing, `pipeline.*`, `table.*`. Cluster options (memory, slots, metrics reporters, JVM flags) are read when the processes start, before the script runs, and belong in the Flink configuration.
 
-`flyt run --flink-conf FILE` replaces the whole configured Flink configuration (`base_flink_conf_path` and `flink_config`, the cluster environment's included) for one run; `-D` of the same command still applies over the file.
+`flyt run --flink-conf FILE` replaces the whole configured Flink configuration (`base_flink_conf_path` and `flink_config`, the cluster environment's included) for one run; `-D` of the same command still applies over the file. `flyt.cluster-mode` of the profile goes with the rest: name the mode in the file or with `--mode`.
 
 ```bash
 flyt run --flink-conf ./flink-config.yaml \
