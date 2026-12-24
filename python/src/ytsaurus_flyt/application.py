@@ -28,6 +28,7 @@ from ytsaurus_flyt.flink_conf import (
     jvm_overhead_default,
     mebibytes,
     process_memory_option,
+    registration_timeout,
     taskmanager_memory_defaults,
 )
 from ytsaurus_flyt.models import (
@@ -132,6 +133,7 @@ def application_cluster(user: Optional[Mapping[str, str]] = None) -> Application
     """Resolve the application cluster from the user's Flink options."""
     user = user or {}
     resources = resolve_application_resources(user)
+    registration_timeout(user)
     return ApplicationCluster(
         resources=resources,
         flink_config=application_flink_config(resources, user),

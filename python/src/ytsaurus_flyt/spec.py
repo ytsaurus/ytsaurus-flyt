@@ -10,8 +10,8 @@ from yt.wrapper import YtClient
 from yt.wrapper.spec_builders import VanillaSpecBuilder
 
 from ytsaurus_flyt.application import ApplicationCluster, application_cluster
-from ytsaurus_flyt.config import FlytConfig
-from ytsaurus_flyt.flink_conf import flink_config_warnings, user_flink_config
+from ytsaurus_flyt.config import ClusterMode, FlytConfig
+from ytsaurus_flyt.flink_conf import cluster_mode, flink_config_warnings, user_flink_config
 from ytsaurus_flyt.job import FLYT_ROLE_ENV, job_environment
 from ytsaurus_flyt.job_proxy import job_yt_proxy
 from ytsaurus_flyt.minicluster import MiniCluster, minicluster
@@ -47,9 +47,9 @@ FAILED_JOBS_PER_TASKMANAGER = 5
 MAX_FAILED_JOB_COUNT_LIMIT = 10000
 
 
-def flink_cluster(config: FlytConfig, flink_options: Mapping[str, str]) -> FlinkCluster:
-    """The cluster of ``config.cluster_mode`` from the user's Flink options."""
-    if config.is_application_cluster:
+def flink_cluster(flink_options: Mapping[str, str]) -> FlinkCluster:
+    """The cluster of ``flyt.cluster-mode`` from the user's Flink options."""
+    if cluster_mode(flink_options) is ClusterMode.APPLICATION:
         return application_cluster(flink_options)
     return minicluster(flink_options)
 
@@ -58,9 +58,9 @@ def resolve_flink_cluster(config: FlytConfig, yt_client: Optional[YtClient] = No
     """The Flink cluster of a run from the user's Flink options (a Cypress file through ``yt_client``), with their
     warnings logged; an invalid configuration raises :class:`~ytsaurus_flyt.flink_conf.FlinkConfigError`."""
     flink_options = user_flink_config(config, yt_client)
-    for warning in flink_config_warnings(config, flink_options):
+    for warning in flink_config_warnings(flink_options):
         logger.warning("Flink configuration: %s", warning)
-    return flink_cluster(config, flink_options)
+    return flink_cluster(flink_options)
 
 
 def max_failed_job_count(config: FlytConfig, cluster: FlinkCluster) -> int:
@@ -140,7 +140,7 @@ def build_vanilla_operation_spec(
     environment: Dict[str, str] = {**DEFAULT_ENVIRONMENT}
     if is_application:
         if yt_client is None:
-            raise ValueError("yt_client is required for cluster_mode: application")
+            raise ValueError("yt_client is required for the application cluster mode")
         proxy_url = proxy_url_from_client(yt_client)
         if proxy_url is None:
             raise ValueError(

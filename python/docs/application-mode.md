@@ -1,28 +1,26 @@
 # Application mode
 
-`cluster_mode: application` runs a pipeline as a Flink application cluster inside one YTsaurus Vanilla operation: a `jobmanager` job that executes the script through Flink's `PythonDriver`, plus `flyt.taskmanager.replicas` TaskManager YT jobs. Use it when a pipeline needs more CPU or memory than one container gives; `minicluster` (the default, one YT job with an in-JVM MiniCluster) stays the simpler choice for small pipelines and Kind clusters. Internals are in [ARCHITECTURE.md](../ARCHITECTURE.md).
+`flyt.cluster-mode: application` runs a pipeline as a Flink application cluster inside one YTsaurus Vanilla operation: a `jobmanager` job that executes the script through Flink's `PythonDriver`, plus `flyt.taskmanager.replicas` TaskManager YT jobs. Use it when a pipeline needs more CPU or memory than one container gives; `minicluster` (the default, one YT job with an in-JVM MiniCluster) stays the simpler choice for small pipelines and Kind clusters. Internals are in [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 An application cluster has a fixed number of TaskManagers and one `config.yaml` that flyt generates for every container. Flink options come from the same places in both modes ([flink-configuration.md](flink-configuration.md)).
 
 ## Fields and options
 
-Profile fields; the flag overrides the profile for one `flyt run`.
+The mode is the Flink option `flyt.cluster-mode`, set like any Flink key; `flyt run --mode application` sets it for one run. The fields of a profile below apply in `application` mode.
 
-| Field | Flag | Default | Meaning |
-|---|---|---|---|
-| `cluster_mode` | `--mode` | `minicluster` | `application` enables everything below |
-| `discovery_timeout` | | 300 | seconds a TaskManager waits for the JobManager before failing, like Flink's `taskmanager.registration.timeout` |
-| `sidecar_command` | | | helper started in every JobManager/TaskManager container before Flink, e.g. a metrics agent |
-| `job_yt_proxy` | | | YT HTTP proxy as seen from inside the YT jobs; empty = the client proxy, or the cluster's `/hosts` for a loopback one ([Kind](#kind-and-other-port-forwarded-clusters)). A proxy without a scheme gets the client's one (`http`/`https`) |
-| `max_failed_job_count` | | `max(10, 5 * flyt.taskmanager.replicas)` | failed YT jobs before the operation fails; an explicit value is used as is (minicluster default: 10) |
+| Field | Default | Meaning |
+|---|---|---|
+| `sidecar_command` | | helper started in every JobManager/TaskManager container before Flink, e.g. a metrics agent |
+| `job_yt_proxy` | the client's proxy | YT HTTP proxy address the jobs can reach. Set it when the jobs cannot use the address the launcher talks to |
+| `max_failed_job_count` | `max(10, 5 * flyt.taskmanager.replicas)` | failed YT jobs before the operation fails; an explicit value is used as is (minicluster default: 10) |
 
 The cluster's YT resources are Flink options, set like any Flink key: `flyt.taskmanager.replicas` (TaskManager YT jobs; `flyt run --taskmanagers N` for one run), `flyt.taskmanager.cpu.cores`, `flyt.jobmanager.cpu.cores` and the `*.memory.process.size` of each role ([defaults](flink-configuration.md#resources)).
 
 `flyt validate` resolves the cluster the way `flyt run` does and prints its sizes.
 
 ```yaml
-cluster_mode: application
-flink_config_override:
+flink_config:
+  flyt.cluster-mode: application
   flyt.taskmanager.replicas: "3"
   flyt.taskmanager.cpu.cores: "4"           # every TaskManager: 4 cpu (4 slots)
   taskmanager.memory.process.size: 16g      # and a 16g container
@@ -53,7 +51,7 @@ The JobManager and every TaskManager start with the `config.yaml` that flyt asse
 
 How TaskManagers find the JobManager and how the gang operation restarts are described in [ARCHITECTURE.md](../ARCHITECTURE.md); what matters when operating a job:
 
-- A TaskManager polls for the JobManager up to `discovery_timeout`, then fails and is restarted by YT; every such failure counts toward `max_failed_job_count`, so raise both on a pool where scheduling the JobManager takes long; a JobManager that never gets scheduled fails the operation through that budget.
+- A TaskManager polls for the JobManager up to `taskmanager.registration.timeout` (5 min; a value needs a unit, a bare number is milliseconds), then fails and is restarted by YT; every such failure counts toward `max_failed_job_count`, so raise both on a pool where scheduling the JobManager takes long; a JobManager that never gets scheduled fails the operation through that budget.
 - Flink restarts a failed job in the cluster with a growing backoff, 30 times in a row by default ([flyt's defaults](flink-configuration.md#flyts-defaults)); a job that still fails then reaches `FAILED`, the script ends with an error and the operation fails.
 - When the driver exits 0 (bounded sources finished, or the Flink job was cancelled or stopped through the REST API) the operation completes: the JobManager exits 0, and every TaskManager watches the JobManager job and exits 0 once it is completed; a TaskManager that starts after that exits 0 at once. All jobs end as completed, so YT keeps their stderr. flyt never re-runs a finished pipeline, restarting operations is the orchestrator's job. A script that ends with an error fails the operation ([launcher guide](launcher-guide.md#how-flyt-builds-the-operation)); a JobManager that exits non-zero for another reason restarts the whole cluster with a new incarnation.
 - The Flink Web UI listens on port 27050 of the JobManager YT job. The job puts its address into the description of the
@@ -61,7 +59,7 @@ How TaskManagers find the JobManager and how the gang operation restarts are des
 
 ## Kind and other port-forwarded clusters
 
-Jobs reach YT from inside the cluster, where the client's `localhost:<port>` is not the proxy. flyt detects a loopback client proxy and hands YT jobs the hosts from `GET /hosts`; set `job_yt_proxy` to override. Exec nodes without per-YT-job network namespaces (the `simple` job environment, Kind) report no YT job IPs; the TaskManager then probes the node address and checks `flyt.yt.job-id` in `/jobmanager/config` so it never registers with another operation's JobManager. See [examples/kind/README.md](../examples/kind/README.md) for the resource limits a Kind node needs.
+Jobs reach YT from inside the cluster, where the client's `localhost:<port>` is not the proxy. flyt detects a loopback client proxy and hands YT jobs the hosts from `GET /hosts`; set `job_yt_proxy` to override. A proxy without a scheme gets the client's one (`http`/`https`). Exec nodes without per-YT-job network namespaces (the `simple` job environment, Kind) report no YT job IPs; the TaskManager then probes the node address and checks `flyt.yt.job-id` in `/jobmanager/config` so it never registers with another operation's JobManager. See [examples/kind/README.md](../examples/kind/README.md) for the resource limits a Kind node needs.
 
 ## Troubleshooting
 

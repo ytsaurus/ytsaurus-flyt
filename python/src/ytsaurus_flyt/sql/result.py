@@ -7,6 +7,8 @@ import queue
 import threading
 from typing import Any, Callable, Iterator, List, Optional, Sequence, Tuple
 
+from ytsaurus_flyt.models import parse_duration
+
 Explain = Callable[[Exception], Exception]
 
 DEFAULT_ROW_LIMIT = 1000
@@ -51,13 +53,6 @@ def materialize(changes: Sequence[Tuple[str, List[Optional[str]]]], cut: bool = 
                 del rows[index]
                 break
     return rows
-
-
-def parse_duration(value: str) -> float:
-    """Seconds of a Flink duration such as ``30 s`` or ``5 min``."""
-    from pyflink.java_gateway import get_gateway
-
-    return get_gateway().jvm.org.apache.flink.util.TimeUtils.parseDuration(value).toMillis() / 1000
 
 
 def parse_row_limit(value: str) -> int:

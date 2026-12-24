@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 from yt.wrapper import YtClient
 from yt.wrapper.run_operation_commands import run_operation
 
+from ytsaurus_flyt.application import ApplicationCluster
 from ytsaurus_flyt.config import FlytConfig, require_layer_config
 from ytsaurus_flyt.credentials import get_secure_credentials
 from ytsaurus_flyt.flink_conf import FLINK_REST_PORT
@@ -65,21 +66,20 @@ def launch_vanilla_job(
 ) -> Any:
     """Submit a PyFlink job as a Vanilla operation (``execute.wait()`` semantics).
 
-    With ``config.cluster_mode == ClusterMode.APPLICATION`` the operation runs a JobManager task and a
+    With the Flink option ``flyt.cluster-mode: application`` the operation runs a JobManager task and a
     TaskManager task. Every TaskManager, or the MiniCluster job, is sized by ``taskmanager.memory.process.size``
     and ``flyt.taskmanager.cpu.cores`` of the Flink configuration. An invalid Flink configuration raises :class:`~ytsaurus_flyt.flink_conf.FlinkConfigError` before anything
     is built or uploaded. The profile's SquashFS layers must already be on the cluster (``flyt build-layer``).
     """
     proxy_url = proxy_url_from_client(yt_client)
+    require_layer_config(config)
+    cluster = resolve_flink_cluster(config, yt_client)  # fails before anything is built or uploaded
     logger.info(
         "Launching Vanilla Flink job on %s in pool %s (%s mode)",
         proxy_url or "<unknown proxy>",
         pool,
-        "application" if config.is_application_cluster else "minicluster",
+        "application" if isinstance(cluster, ApplicationCluster) else "minicluster",
     )
-
-    require_layer_config(config)
-    cluster = resolve_flink_cluster(config, yt_client)  # fails before anything is built or uploaded
     squashfs_layers = squashfs_layer_paths(yt_client, config)  # so does a missing layer
 
     logger.info("Fetching credentials...")
