@@ -29,6 +29,12 @@ def test_profile_dict_to_flyt_config():
 def test_profile_with_removed_fields_is_rejected():
     with pytest.raises(ValueError, match="runtime_python_packages: set flink_version.*user_deps"):
         profile_dict_to_flyt_config({"proxy": "http://x", "runtime_python_packages": ["apache-flink==1.20.1"]})
+    with pytest.raises(ValueError, match="cluster_mode: set the Flink option flyt.cluster-mode"):
+        profile_dict_to_flyt_config({"proxy": "http://x", "cluster_mode": "application"})
+    with pytest.raises(ValueError, match="discovery_timeout: set the Flink option taskmanager.registration.timeout"):
+        profile_dict_to_flyt_config({"proxy": "http://x", "discovery_timeout": 120})
+    with pytest.raises(ValueError, match="flink_config_override: the field is named flink_config"):
+        profile_dict_to_flyt_config({"proxy": "http://x", "flink_config_override": {}})
 
 
 def test_unknown_profile_fields_are_reported(caplog):

@@ -25,7 +25,7 @@ ENVIRONMENT_VERSION = 1
 # the version of the flyt layer they take.
 ENVIRONMENT_META_KEYS = frozenset({"version", "flyt_version"})
 # Profile fields a cluster environment may not have, with what to use there.
-PROFILE_ONLY_KEYS = {"base_flink_conf_path": "list the cluster's Flink options in flink_config_override"}
+PROFILE_ONLY_KEYS = {"base_flink_conf_path": "list the cluster's Flink options in flink_config"}
 
 # Fields flyt no longer reads, with what replaces them; a profile that still has one is rejected.
 REMOVED_PROFILE_KEYS = {
@@ -37,6 +37,9 @@ REMOVED_PROFILE_KEYS = {
     "python_bin": "the base layer bundles CPython; with a pre-built base set PYTHON_BIN in extra_environment",
     "java_home": "the base layer bundles a JRE; for another Java set JAVA_HOME in extra_environment",
     "embed_squashfs_layer_jar_basenames": "list the JARs in runtime_jar_basenames",
+    "cluster_mode": "set the Flink option flyt.cluster-mode in flink_config",
+    "discovery_timeout": "set the Flink option taskmanager.registration.timeout in flink_config, with a unit: 300 s",
+    "flink_config_override": "the field is named flink_config",
 }
 
 

@@ -8,11 +8,11 @@ Layers, later wins:
 
 1. flyt's defaults (below);
 2. `base_flink_conf_path` of the profile: a Flink `config.yaml`, local file or `//cypress/path`, nested or flat keys; the cluster environment may not have this field;
-3. `flink_config_override`: Flink keys in the profile, over those of the [cluster environment](../README.md#cluster-environment);
+3. `flink_config`: Flink keys in the profile, over those of the [cluster environment](../README.md#cluster-environment);
 4. `flyt run -D KEY=VALUE`, repeatable;
 5. what the pipeline sets in code (`t_env.get_config().set(...)`), for the options Flink reads when the job is submitted: parallelism, checkpointing, `pipeline.*`, `table.*`. Cluster options (memory, slots, metrics reporters, JVM flags) are read when the processes start, before the script runs, and belong in the Flink configuration.
 
-`flyt run --flink-conf FILE` replaces the whole configured Flink configuration (`base_flink_conf_path` and `flink_config_override`, that of the cluster environment included) for one run; `-D` of the same command still applies over the file.
+`flyt run --flink-conf FILE` replaces the whole configured Flink configuration (`base_flink_conf_path` and `flink_config`, that of the cluster environment included) for one run; `-D` of the same command still applies over the file. `flyt.cluster-mode` of the profile goes with the rest: name the mode in the file or with `--mode`.
 
 ```bash
 flyt run --flink-conf ./flink-config.yaml \
@@ -24,7 +24,7 @@ flyt run --flink-conf ./flink-config.yaml \
 ```yaml
 # profile
 base_flink_conf_path: //home/team/flink/config.yaml
-flink_config_override:
+flink_config:
   restart-strategy.type: fixed-delay
   restart-strategy.fixed-delay.attempts: "20"
 ```
@@ -83,7 +83,7 @@ flyt run -D flyt.taskmanager.cpu.cores=4 -D taskmanager.memory.process.size=12g 
 
 ## flyt options
 
-The `flyt.*` keys are flyt's own options for the YT resources of the cluster: `flyt.taskmanager.replicas`, `flyt.taskmanager.cpu.cores`, `flyt.jobmanager.cpu.cores`. They are set in any layer above and stay in `config.yaml`, where Flink ignores them; defaults are in [Resources](#resources).
+The `flyt.*` keys are flyt's own options: `flyt.cluster-mode` for the [mode](application-mode.md) of the cluster, and `flyt.taskmanager.replicas`, `flyt.taskmanager.cpu.cores`, `flyt.jobmanager.cpu.cores` for its YT resources. They are set in any layer above and stay in `config.yaml`, where Flink ignores them; defaults are in [Resources](#resources).
 
 ## Keys flyt owns
 

@@ -2,7 +2,7 @@
 
 FLYT submits a PyFlink job as a YTsaurus Vanilla operation: one operation per pipeline, no shared cluster. The process builds an [operation spec](https://ytsaurus.tech/docs/ru/user-guide/data-processing/operations/vanilla#primer-specifikacii), uploads the service wheel (a [Flink SQL script](docs/sql.md) instead, when that is the job), references the layers and JARs that are on Cypress, and submits it via the YTsaurus client.
 
-Two topologies (`cluster_mode`):
+Two topologies (the Flink option `flyt.cluster-mode`):
 
 * `minicluster`: a single `flink_minicluster` task; the YT job runs the script through `flyt_minicluster.py`, which installs flyt's `config.yaml` as the context environment, and PyFlink starts an in-JVM MiniCluster. The job is one TaskManager: `minicluster/00_taskmanager_memory.sh` runs Flink's `BashJavaUtils` to turn `taskmanager.memory.*` into the JVM flags; when the script exits 0 the operation completes.
 * `application`: a `jobmanager` task (one gang YT job) and a `taskmanager` task (`flyt.taskmanager.replicas` YT jobs). The JobManager YT job runs `standalone-job.sh --job-classname org.apache.flink.client.python.PythonDriver -py <script>`, i.e. Flink application mode with the PyFlink driver next to the JobManager JVM. The user guide is [docs/application-mode.md](docs/application-mode.md); the mechanics follow.

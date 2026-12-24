@@ -63,8 +63,7 @@ def test_launch_passes_the_cluster_and_the_client_to_the_spec(monkeypatch):
     client = MagicMock()
     cfg = FlytConfig(
         service_name="svc",
-        cluster_mode="application",
-        flink_config_override={"flyt.taskmanager.cpu.cores": "4"},
+        flink_config={"flyt.cluster-mode": "application", "flyt.taskmanager.cpu.cores": "4"},
         squashfs_layer_dirs={"base": "//home/layers", "flyt": "//home/flyt"},
     )
     with pytest.raises(RuntimeError, match="stop here"):
@@ -154,12 +153,12 @@ def test_launch_reports_an_invalid_flink_configuration_before_building(monkeypat
     monkeypatch.setattr(launcher_module, "proxy_url_from_client", lambda _c: "http://proxy")
     monkeypatch.setattr(launcher_module, "require_layer_config", lambda _c: None)
     monkeypatch.setattr(launcher_module, "get_secure_credentials", lambda *a, **k: pytest.fail("went on"))
-    cfg = FlytConfig(service_name="svc", flink_config_override={"taskmanager.memory.process.size": "lots"})
+    cfg = FlytConfig(service_name="svc", flink_config={"taskmanager.memory.process.size": "lots"})
     with pytest.raises(FlinkConfigError, match="not a memory size"):
         launch_vanilla_job(cfg, MagicMock(), "pipeline.py", "pool", wheel_path="w.whl")
     # the JobManager's size is parsed only in application mode
-    override = {"jobmanager.memory.process.size": "abc"}
-    cfg = FlytConfig(service_name="svc", cluster_mode="application", flink_config_override=override)
+    override = {"flyt.cluster-mode": "application", "jobmanager.memory.process.size": "abc"}
+    cfg = FlytConfig(service_name="svc", flink_config=override)
     with pytest.raises(FlinkConfigError, match="not a memory size"):
         launch_vanilla_job(cfg, MagicMock(), "pipeline.py", "pool", wheel_path="w.whl")
 
@@ -168,19 +167,20 @@ def test_failed_job_budget_scales_with_taskmanagers():
     from ytsaurus_flyt.launcher import _make_operation_params
     from ytsaurus_flyt.spec import resolve_flink_cluster
 
-    def budget(replicas=None, **kw):
-        config = FlytConfig(
-            **kw, flink_config_override={"flyt.taskmanager.replicas": str(replicas)} if replicas else {}
-        )
+    def budget(replicas=None, application=False, **kw):
+        options = {"flyt.cluster-mode": "application"} if application else {}
+        if replicas:
+            options["flyt.taskmanager.replicas"] = str(replicas)
+        config = FlytConfig(**kw, flink_config=options)
         return _make_operation_params(config, "pool", resolve_flink_cluster(config)).max_failed_job_count
 
     assert budget(4) == 10  # minicluster
-    assert budget(cluster_mode="application") == 10
-    assert budget(2, cluster_mode="application") == 10
-    assert budget(4, cluster_mode="application") == 20
-    assert budget(10, cluster_mode="application") == 50
+    assert budget(application=True) == 10
+    assert budget(2, application=True) == 10
+    assert budget(4, application=True) == 20
+    assert budget(10, application=True) == 50
     # an explicit value is the operation's limit as is, in both modes
-    assert budget(10, cluster_mode="application", max_failed_job_count=3) == 3
+    assert budget(10, application=True, max_failed_job_count=3) == 3
     assert budget(max_failed_job_count=3) == 3
 
 

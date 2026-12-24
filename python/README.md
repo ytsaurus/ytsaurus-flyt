@@ -47,9 +47,9 @@ For proxy/pool, precedence: CLI flags > env vars (`FLYT_PROXY` / `YT_PROXY` / `F
 proxy: http://localhost:50005
 pool: default
 service_name: "my_service"
-# application mode: a JobManager plus TaskManager YT jobs (default: minicluster, one YT job)
-cluster_mode: application
-flink_config_override:
+flink_config:
+  # application mode: a JobManager plus TaskManager YT jobs (default: minicluster, one YT job)
+  flyt.cluster-mode: application
   flyt.taskmanager.replicas: "2"            # TaskManager YT jobs
   flyt.taskmanager.cpu.cores: "1"           # cpu (and task slots) of each TaskManager
   taskmanager.memory.process.size: 2g       # container of each TaskManager
@@ -67,11 +67,11 @@ squashfs_layer_dirs:
   flyt: //sys/flink/layers/flyt
 jar_scan_folder: //sys/flink/libraries
 runtime_jar_basenames: [flink-connector-ytsaurus]
-flink_config_override:
+flink_config:
   taskmanager.memory.process.size: 4g
 ```
 
-`flyt run`, `flyt build-layer` and `flyt validate` read the document and lay the profile over it: the profile's non-empty values win, mappings such as `flink_config_override` merge key by key. A profile on such a cluster needs only `proxy` and `pool`. The document is read from `//sys/flink/environment` without any setting in the profile. A cluster that has no such document works from the profile alone. `environment_path` in the profile names another document, which must exist. These commands log the fields of the document they read. `flyt environment publish` replaces the whole document; without a file it writes a starter one (versions and layer directories) to a cluster that has none.
+`flyt run`, `flyt build-layer` and `flyt validate` read the document and lay the profile over it: the profile's non-empty values win, mappings such as `flink_config` merge key by key. A profile on such a cluster needs only `proxy` and `pool`. The document is read from `//sys/flink/environment` without any setting in the profile. A cluster that has no such document works from the profile alone. `environment_path` in the profile names another document, which must exist. These commands log the fields of the document they read. `flyt environment publish` replaces the whole document; without a file it writes a starter one (versions and layer directories) to a cluster that has none.
 
 The document may also hold `flyt_version`: the version of the `flyt` layer for launchers that have no flyt of their own. Such a launcher builds the operation from the document alone, see [docs/launcher-guide.md](docs/launcher-guide.md).
 
@@ -81,7 +81,7 @@ The jobs get their runtime from SquashFS layers on Cypress, built by `flyt build
 
 ## Cluster modes
 
-`cluster_mode` in the profile (or `flyt run --mode`) picks the topology of the Vanilla operation:
+The Flink option `flyt.cluster-mode` (or `flyt run --mode`) picks the topology of the Vanilla operation:
 
 | Mode | Operation layout | Use it for |
 |---|---|---|
@@ -114,7 +114,7 @@ With `--wheel` only, pass the script path as it appears inside the unpacked whee
 
 `--mode application --taskmanagers N` runs the pipeline as an application cluster of N TaskManagers ([docs/application-mode.md](docs/application-mode.md)).
 
-`-D KEY=VALUE` sets a Flink option for this run over the configured ones, in both modes; `--flink-conf FILE` replaces the configured Flink options (`base_flink_conf_path` of the profile, `flink_config_override` of the profile and the cluster environment) for this run ([docs/flink-configuration.md](docs/flink-configuration.md)).
+`-D KEY=VALUE` sets a Flink option for this run over the configured ones, in both modes; `--flink-conf FILE` replaces the configured Flink options (`base_flink_conf_path` of the profile, `flink_config` of the profile and the cluster environment) for this run ([docs/flink-configuration.md](docs/flink-configuration.md)).
 
 `-d` / `--detach` submits the operation, waits until it materializes, prints the tracking link and exits. The Flink Web UI is in the description of the operation on its page of the YT UI. Add `--cache-wheel` to reuse the uploaded wheel across runs (needs `wheel_cache_prefix` in the profile).
 

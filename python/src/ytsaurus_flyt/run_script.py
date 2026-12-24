@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import shlex
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from ytsaurus_flyt.config import FlytConfig
-from ytsaurus_flyt.flink_conf import FLINK_REST_PORT
+from ytsaurus_flyt.flink_conf import FLINK_REST_PORT, registration_timeout
 from ytsaurus_flyt.run_scripts.user_script import SCRIPT_FAILED_EXIT_CODE
 
 # Application-mode roles; they are the Vanilla task names as well.
@@ -70,6 +70,7 @@ def build_run_script(
     service_name: str,
     *,
     role: Optional[str] = None,
+    flink_options: Optional[Mapping[str, str]] = None,
 ) -> str:
     result_script = ["#!/bin/bash", "set -e"]
     # Values are substituted into the templates, not re-formatted, so braces in them are safe.
@@ -83,7 +84,7 @@ def build_run_script(
         fmt.update(
             {
                 "sidecar_command": shlex.quote(config.sidecar_command) if config.sidecar_command else "''",
-                "discovery_timeout": config.discovery_timeout,
+                "discovery_timeout": registration_timeout(flink_options or {}),
                 "script_failed_exit_code": SCRIPT_FAILED_EXIT_CODE,
             }
         )

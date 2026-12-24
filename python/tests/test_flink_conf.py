@@ -4,20 +4,24 @@ import pytest
 import yaml
 
 from ytsaurus_flyt.application import application_cluster
-from ytsaurus_flyt.config import FlytConfig
+from ytsaurus_flyt.config import ClusterMode, FlytConfig
 from ytsaurus_flyt.flink_conf import (
     FlinkConfigError,
+    cluster_mode,
     flatten_flink_config,
     flink_config_warnings,
     load_flink_conf_file,
+    registration_timeout,
     render_flink_config_yaml,
     user_flink_config,
 )
 from ytsaurus_flyt.minicluster import minicluster
 
+APPLICATION = {"flyt.cluster-mode": "application"}
+
 
 def _config(**overrides) -> FlytConfig:
-    base = dict(service_name="svc", cluster_mode="application")
+    base = dict(service_name="svc")
     base.update(overrides)
     return FlytConfig(**base)
 
@@ -155,7 +159,7 @@ def test_user_jvm_overhead_bounds_replace_flyt_default():
     assert props["jobmanager.memory.jvm-overhead.max"] == "300m"
     # overhead keys only carve process.size: flyt keeps its memory defaults
     assert props["taskmanager.memory.managed.fraction"] == "0.1"
-    assert flink_config_warnings(_config(), user) == []
+    assert flink_config_warnings({**APPLICATION, **user}) == []
 
 
 def test_own_memory_layout_gets_no_flyt_overhead_default():
@@ -167,14 +171,14 @@ def test_own_memory_layout_gets_no_flyt_overhead_default():
 
 def test_flink_config_warnings_cover_owned_and_mode_ignored_keys():
     user = {"rest.port": "8081", "rest.address": "x", "jobmanager.memory.process.size": "8g"}
-    app = flink_config_warnings(_config(), user)
-    mini = flink_config_warnings(_config(cluster_mode="minicluster"), user)
+    app = flink_config_warnings({**APPLICATION, **user})
+    mini = flink_config_warnings(user)
     assert any("rest.port" in w for w in app) and any("rest.address" in w for w in app)
     assert not any("jobmanager.memory.process.size" in w for w in app)
     assert any("jobmanager.memory.process.size has no effect in minicluster" in w for w in mini)
-    assert flink_config_warnings(_config(), {"rest.port": "27050"}) == []  # flyt's own value is fine
+    assert flink_config_warnings({**APPLICATION, **{"rest.port": "27050"}}) == []  # flyt's own value is fine
     # taskmanager.cpu.cores is the container cpu: flyt.taskmanager.cpu.cores
-    (cores,) = flink_config_warnings(_config(), {"taskmanager.cpu.cores": "8"})
+    (cores,) = flink_config_warnings({**APPLICATION, **{"taskmanager.cpu.cores": "8"}})
     assert "set by flyt from flyt.taskmanager.cpu.cores" in cores
     assert _props({"taskmanager.cpu.cores": "8"})["taskmanager.cpu.cores"] == "2"
 
@@ -188,18 +192,33 @@ def test_minicluster_warns_about_slots_per_role_jvm_opts_and_cluster_options():
         "flyt.taskmanager.replicas": "2",
         "flyt.jobmanager.cpu.cores": "4",
     }
-    mini = flink_config_warnings(_config(cluster_mode="minicluster"), user)
+    mini = flink_config_warnings(user)
     assert len(mini) == 5
     assert any("taskmanager.numberOfTaskSlots is not needed in minicluster" in w for w in mini)
     assert any("env.java.opts.taskmanager has no effect in minicluster" in w for w in mini)
     assert any("flyt.taskmanager.replicas has no effect in minicluster" in w for w in mini)
-    assert flink_config_warnings(_config(), user) == []
+    assert flink_config_warnings({**APPLICATION, **user}) == []
+
+
+def test_registration_timeout_reads_flink_durations():
+    assert registration_timeout({}) == 300
+    for value, seconds in (("45 s", 45), ("2min", 120), ("1 h", 3600), ("90000", 90), ("1500 ms", 2), ("10 ms", 1)):
+        assert registration_timeout({"taskmanager.registration.timeout": value}) == seconds
+    with pytest.raises(FlinkConfigError, match="taskmanager.registration.timeout: 'soon' is not a duration"):
+        registration_timeout({"taskmanager.registration.timeout": "soon"})
+
+
+def test_cluster_mode_is_a_flink_option():
+    assert cluster_mode({}) is ClusterMode.MINICLUSTER
+    assert cluster_mode({"flyt.cluster-mode": " Application "}) is ClusterMode.APPLICATION
+    with pytest.raises(FlinkConfigError, match="flyt.cluster-mode is 'session'"):
+        cluster_mode({"flyt.cluster-mode": "session"})
 
 
 def test_user_flink_config_layers_override_over_the_file(tmp_path):
     conf = tmp_path / "flink.yaml"
     conf.write_text("taskmanager:\n  numberOfTaskSlots: 4\npipeline.name: from-file\nexecution.attached: true\n")
-    cfg = _config(base_flink_conf_path=str(conf), flink_config_override={"pipeline.name": "override"})
+    cfg = _config(base_flink_conf_path=str(conf), flink_config={"pipeline.name": "override"})
     assert user_flink_config(cfg) == {
         "taskmanager.numberOfTaskSlots": "4",
         "pipeline.name": "override",

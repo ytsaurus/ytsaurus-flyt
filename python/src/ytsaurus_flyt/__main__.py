@@ -22,7 +22,7 @@ from ytsaurus_flyt.cli_helpers import (
     resolve_proxy_pool,
 )
 from ytsaurus_flyt.config import SQUASHFS_LAYER_NAMES, ClusterMode, FlytConfig
-from ytsaurus_flyt.flink_conf import FLYT_TM_REPLICAS_KEY, FlinkConfigError
+from ytsaurus_flyt.flink_conf import FLYT_CLUSTER_MODE_KEY, FLYT_TM_REPLICAS_KEY, FlinkConfigError
 from ytsaurus_flyt.jobshell_resolve import flyt_profile_marker, resolve_default_jobshell_argv
 from ytsaurus_flyt.launcher import launch_vanilla_job
 from ytsaurus_flyt.layer_builder import (
@@ -422,8 +422,8 @@ def _parse_flink_options(options: Tuple[str, ...]) -> Dict[str, str]:
     "cluster_mode",
     type=click.Choice([mode.value for mode in ClusterMode], case_sensitive=False),
     default=None,
-    help="minicluster: one YT job, in-JVM MiniCluster. application: JobManager + TaskManager tasks "
-    "(default: cluster_mode from profile, or minicluster).",
+    help="minicluster: one YT job, in-JVM MiniCluster. application: JobManager + TaskManager tasks. "
+    f"Shorthand for -D {FLYT_CLUSTER_MODE_KEY}=MODE (default: minicluster).",
 )
 @click.option(
     "--taskmanagers",
@@ -436,7 +436,7 @@ def _parse_flink_options(options: Tuple[str, ...]) -> Dict[str, str]:
     "base_flink_conf_path",
     default=None,
     help="Flink config.yaml (local file or Cypress //path) for this run, in both modes; replaces the profile's "
-    "base_flink_conf_path and flink_config_override, flyt defaults still apply underneath.",
+    "base_flink_conf_path and flink_config, flyt defaults still apply underneath.",
 )
 @click.option(
     "-D",
@@ -444,7 +444,7 @@ def _parse_flink_options(options: Tuple[str, ...]) -> Dict[str, str]:
     multiple=True,
     metavar="KEY=VALUE",
     help="Flink option for this run, in both modes, repeatable; applied over every other layer "
-    "(flyt defaults, the Flink config file, flink_config_override).",
+    "(flyt defaults, the Flink config file, flink_config).",
 )
 @click.option("--wheel", "wheel_path", default=None)
 @click.option("--source-dir", "source_dir", default=None)
@@ -485,19 +485,23 @@ def run(
     _echo_profile_line(ctx)
     job_command = shlex.join(list(job_argv))
     cfg, profile_data = _load_flyt_config_from_profile(ctx, proxy)
-    cluster_overrides: Dict[str, Any] = {"cluster_mode": cluster_mode} if cluster_mode is not None else {}
+    cluster_overrides: Dict[str, Any] = {}
     if base_flink_conf_path is not None:
         # The file replaces the profile's whole Flink configuration for this run.
         cluster_overrides["base_flink_conf_path"] = base_flink_conf_path
-        cluster_overrides["flink_config_override"] = {}
+        cluster_overrides["flink_config"] = {}
     run_options = _parse_flink_options(flink_options)
+    if cluster_mode is not None:
+        if FLYT_CLUSTER_MODE_KEY in run_options:
+            raise click.UsageError(f"--mode and -D {FLYT_CLUSTER_MODE_KEY} set the same option; pass one")
+        run_options[FLYT_CLUSTER_MODE_KEY] = cluster_mode
     if taskmanagers is not None:
         if FLYT_TM_REPLICAS_KEY in run_options:
             raise click.UsageError(f"--taskmanagers and -D {FLYT_TM_REPLICAS_KEY} set the same option; pass one")
         run_options[FLYT_TM_REPLICAS_KEY] = str(taskmanagers)
     if run_options:
-        base = cluster_overrides.get("flink_config_override", cfg.flink_config_override)
-        cluster_overrides["flink_config_override"] = {**base, **run_options}
+        base = cluster_overrides.get("flink_config", cfg.flink_config)
+        cluster_overrides["flink_config"] = {**base, **run_options}
     if cluster_overrides:
         try:
             cfg = dataclasses.replace(cfg, **cluster_overrides)

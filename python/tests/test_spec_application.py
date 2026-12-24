@@ -1,4 +1,4 @@
-"""Vanilla spec assembly for ``cluster_mode: application`` (and MiniCluster parity)."""
+"""Vanilla spec assembly for ``flyt.cluster-mode: application`` (and MiniCluster parity)."""
 
 import contextlib
 import importlib.util
@@ -38,10 +38,13 @@ def _op() -> OperationParams:
 def _app_config(**overrides) -> FlytConfig:
     base = dict(
         service_name="svc",
-        cluster_mode="application",
     )
     base.update(overrides)
-    base["flink_config_override"] = {"flyt.taskmanager.replicas": "2", **overrides.get("flink_config_override", {})}
+    base["flink_config"] = {
+        "flyt.cluster-mode": "application",
+        "flyt.taskmanager.replicas": "2",
+        **overrides.get("flink_config", {}),
+    }
     return FlytConfig(**base)
 
 
@@ -147,9 +150,12 @@ def test_application_sidecar_command_runs_on_both_roles():
     assert "FLYT_SIDECAR_COMMAND=''" in without
 
 
-def test_application_taskmanager_script_uses_configured_discovery_timeout():
-    tm_cmd = _script(_build(_app_config(discovery_timeout=45))["tasks"][TASKMANAGER_TASK])
-    assert "--timeout 45" in tm_cmd
+def test_application_taskmanager_waits_for_the_jobmanager_up_to_the_registration_timeout():
+    assert "--timeout 300" in _script(_build(_app_config())["tasks"][TASKMANAGER_TASK])
+    cfg = _app_config(flink_config={"taskmanager.registration.timeout": "45 s"})
+    assert "--timeout 45" in _script(_build(cfg)["tasks"][TASKMANAGER_TASK])
+    with pytest.raises(FlinkConfigError, match="taskmanager.registration.timeout: 'soon' is not a duration"):
+        _build(_app_config(flink_config={"taskmanager.registration.timeout": "soon"}))
 
 
 def test_application_jobmanager_script_leaves_the_operation_to_complete_by_itself():
@@ -184,7 +190,7 @@ def test_application_spec_sizes_taskmanagers_from_flink_options_and_the_jobmanag
         "flyt.taskmanager.cpu.cores": "4",
         "taskmanager.memory.process.size": "16g",
     }
-    spec = _build(_app_config(flink_config_override=sizing))
+    spec = _build(_app_config(flink_config=sizing))
     assert spec["tasks"][JOBMANAGER_TASK]["memory_limit"] == (2 * 1024 + 512) * 1024**2  # 2g JVM + the driver
     assert spec["tasks"][JOBMANAGER_TASK]["cpu_limit"] == 4
     assert spec["tasks"][TASKMANAGER_TASK]["memory_limit"] == 16 * 1024**3
@@ -209,7 +215,6 @@ def test_minicluster_spec_is_unchanged_by_application_fields():
     with_app_fields = _minicluster_spec(
         FlytConfig(
             **base,
-            discovery_timeout=60,
             sidecar_command="agent",
             job_yt_proxy="http://jobs-proxy",
         )
@@ -218,7 +223,7 @@ def test_minicluster_spec_is_unchanged_by_application_fields():
     task = plain["tasks"][MINICLUSTER_TASK]
     # the fields travel with the job, and its script ignores them
     assert _script(with_app_fields["tasks"][MINICLUSTER_TASK]) == _script(task)
-    for name in ("FLYT_DISCOVERY_TIMEOUT", "FLYT_SIDECAR_COMMAND"):
+    for name in ("FLYT_SIDECAR_COMMAND",):
         with_app_fields["tasks"][MINICLUSTER_TASK]["environment"][name] = task["environment"][name]
     assert with_app_fields == plain
     assert "restart_completed_jobs" not in task  # exit 0 ends the operation in every mode
@@ -232,7 +237,7 @@ def test_minicluster_spec_is_unchanged_by_application_fields():
 def test_minicluster_job_sized_as_one_taskmanager():
     base = dict(service_name="svc")
     sizing = {"flyt.taskmanager.cpu.cores": "3", "taskmanager.memory.process.size": "6g"}
-    cfg = FlytConfig(**base, flink_config_override=sizing)
+    cfg = FlytConfig(**base, flink_config=sizing)
     task = _minicluster_spec(cfg)["tasks"][MINICLUSTER_TASK]
     assert (task["cpu_limit"], task["memory_limit"]) == (3, 6 * 1024 * 1024 * 1024)
     # Flink's BashJavaUtils lays out the JVM in the job
@@ -245,7 +250,7 @@ def test_application_jobmanager_takes_python_executables_from_the_config():
     jm_cmd = _script(_build(_app_config())["tasks"][JOBMANAGER_TASK])
     assert "-pyexec" not in jm_cmd and "-pyclientexec" not in jm_cmd
     # the job writes its interpreter into config.yaml unless the user's configuration names one
-    task = _build(_app_config(flink_config_override={"python.client.executable": "/opt/py"}))["tasks"][JOBMANAGER_TASK]
+    task = _build(_app_config(flink_config={"python.client.executable": "/opt/py"}))["tasks"][JOBMANAGER_TASK]
     config = job_flink_config({**task["environment"], "PYTHON_BIN": "/sandbox/python-dist/bin/python3"})
     assert "python.executable: /sandbox/python-dist/bin/python3\n" in config
     assert "python.client.executable: /opt/py\n" in config
@@ -273,17 +278,15 @@ def test_every_task_runs_the_same_bootstrap_and_differs_by_its_role():
     assert {k: v for k, v in jm["environment"].items() if k in job_environment("", FlytConfig(), "", {})} == {
         "FLYT_COMMAND": "pipeline.py --x 1",
         "FLYT_SERVICE_NAME": "svc",
-        "FLYT_CLUSTER_MODE": "application",
         "FLYT_SIDECAR_COMMAND": "",
-        "FLYT_DISCOVERY_TIMEOUT": "300",
-        "FLYT_FLINK_OPTIONS": '{"flyt.taskmanager.replicas": "2"}',
+        "FLYT_FLINK_OPTIONS": '{"flyt.cluster-mode": "application", "flyt.taskmanager.replicas": "2"}',
     }
 
 
 def test_job_renders_the_configuration_from_its_options_and_reports_warnings(capsys):
-    task = _build(_app_config(flink_config_override={"pipeline.name": "wc", "taskmanager.memory.process.size": "2g"}))[
-        "tasks"
-    ][TASKMANAGER_TASK]
+    task = _build(_app_config(flink_config={"pipeline.name": "wc", "taskmanager.memory.process.size": "2g"}))["tasks"][
+        TASKMANAGER_TASK
+    ]
     options = {"pipeline.name": "query-1", "taskmanager.memory.process.size": "3g", "jobmanager.rpc.port": "1"}
     config = job_flink_config({**task["environment"], "FLYT_FLINK_OPTIONS": json.dumps(options)})
     assert "pipeline.name: query-1" in config and "pipeline.name: wc" not in config
@@ -317,7 +320,7 @@ def test_job_entry_point_writes_the_script_and_replaces_itself_with_it(monkeypat
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 @pytest.mark.parametrize("mode", ["minicluster", "application"])
 def test_rendered_run_scripts_are_valid_bash(mode, tmp_path):
-    cfg = _app_config(cluster_mode=mode, sidecar_command="echo 'a {b}' && sleep 1")
+    cfg = _app_config(flink_config={"flyt.cluster-mode": mode}, sidecar_command="echo 'a {b}' && sleep 1")
     if mode == "application":
         spec = _build(cfg)
     else:
@@ -338,7 +341,7 @@ def test_rendered_run_scripts_are_valid_bash(mode, tmp_path):
 
 
 def test_minicluster_job_runs_the_script_with_the_flink_config_as_its_context():
-    spec = _minicluster_spec(FlytConfig(service_name="svc", flink_config_override={"pipeline.name": "wc"}))
+    spec = _minicluster_spec(FlytConfig(service_name="svc", flink_config={"pipeline.name": "wc"}))
     cmd = _script(spec["tasks"][MINICLUSTER_TASK])
     assert cmd.index("common/06_install_flink_conf.sh") < cmd.index("minicluster/run.sh")
     assert "pipeline.name: wc" in _config(spec["tasks"][MINICLUSTER_TASK])
@@ -364,10 +367,8 @@ def test_minicluster_job_runs_the_script_with_the_flink_config_as_its_context():
 def test_both_modes_get_the_same_user_flink_options():
     user = {"pipeline.name": "wc", "execution.checkpointing.interval": "30s", "restart-strategy.type": "fixed-delay"}
     configs = [
-        _config(
-            _minicluster_spec(FlytConfig(service_name="svc", flink_config_override=user))["tasks"][MINICLUSTER_TASK]
-        ),
-        *(_config(t) for t in _build(_app_config(flink_config_override=user))["tasks"].values()),
+        _config(_minicluster_spec(FlytConfig(service_name="svc", flink_config=user))["tasks"][MINICLUSTER_TASK]),
+        *(_config(t) for t in _build(_app_config(flink_config=user))["tasks"].values()),
     ]
     for config in configs:
         for key, value in user.items():

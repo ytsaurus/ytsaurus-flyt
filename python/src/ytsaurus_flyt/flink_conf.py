@@ -1,7 +1,7 @@
 """Flink ``config.yaml`` of a flyt job, the same mechanism in both cluster modes.
 
 Layers, later wins: flyt's defaults (partly per mode), the user's Flink configuration
-(``base_flink_conf_path``, ``flink_config_override``, ``flyt run -D``), then the keys flyt owns.
+(``base_flink_conf_path``, ``flink_config``, ``flyt run -D``), then the keys flyt owns.
 This module holds what both modes share; :mod:`ytsaurus_flyt.application` and :mod:`ytsaurus_flyt.minicluster`
 build their ``config.yaml`` from it.
 The result is written to ``flink/conf/config.yaml`` of every YT job: the JobManager and TaskManagers
@@ -10,13 +10,14 @@ read it in ``application`` mode, the MiniCluster gets it as the script's context
 
 from __future__ import annotations
 
+import math
 import os
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
 
 import yaml
 
-from ytsaurus_flyt.config import FlytConfig
-from ytsaurus_flyt.models import JVM_OVERHEAD_MIN, MIB, parse_memory
+from ytsaurus_flyt.config import ClusterMode, FlytConfig
+from ytsaurus_flyt.models import JVM_OVERHEAD_MIN, MIB, parse_duration, parse_memory
 
 if TYPE_CHECKING:
     from yt.wrapper import YtClient
@@ -39,6 +40,11 @@ TM_CPU_CORES_KEY = "taskmanager.cpu.cores"
 FLYT_JM_CPU_KEY = "flyt.jobmanager.cpu.cores"
 FLYT_TM_CPU_KEY = "flyt.taskmanager.cpu.cores"
 FLYT_TM_REPLICAS_KEY = "flyt.taskmanager.replicas"
+# The topology of the operation: a value of ClusterMode, minicluster when absent.
+FLYT_CLUSTER_MODE_KEY = "flyt.cluster-mode"
+# Flink's own limit of a TaskManager's registration; flyt waits as long for the JobManager's address before it.
+REGISTRATION_TIMEOUT_KEY = "taskmanager.registration.timeout"
+DEFAULT_REGISTRATION_TIMEOUT = "5 min"
 # jvm-overhead.min/max/fraction under each role's prefix: flyt sets min unless the user bounds the overhead.
 _JVM_OVERHEAD_KEYS = ("jvm-overhead.min", "jvm-overhead.max", "jvm-overhead.fraction")
 # Keys flyt sets itself plus the overhead; any other memory key of the role turns flyt's memory defaults off.
@@ -141,10 +147,10 @@ def load_flink_conf_file(path: str, yt_client: Optional[YtClient] = None) -> Dic
 
 
 def user_flink_config(config: FlytConfig, yt_client: Optional[YtClient] = None) -> Dict[str, str]:
-    """The user's Flink options as one mapping: ``flink_config_override`` over the ``base_flink_conf_path``
+    """The user's Flink options as one mapping: ``flink_config`` over the ``base_flink_conf_path``
     file. Everything that reads Flink keys goes through this merge."""
     merged = load_flink_conf_file(config.base_flink_conf_path, yt_client) if config.base_flink_conf_path else {}
-    merged.update(config.flink_config_override)
+    merged.update(config.flink_config)
     return merged
 
 
@@ -242,7 +248,26 @@ def taskmanager_memory_defaults(props: Dict[str, str], user: Mapping[str, str], 
         jvm_overhead_default(props, user, TM_MEMORY_PREFIX)
 
 
-def flink_config_warnings(config: FlytConfig, user: Mapping[str, str]) -> List[str]:
+def cluster_mode(user: Mapping[str, str]) -> ClusterMode:
+    """The mode that ``flyt.cluster-mode`` of the user's Flink options names."""
+    value = str(user.get(FLYT_CLUSTER_MODE_KEY, ClusterMode.MINICLUSTER.value)).strip().lower()
+    try:
+        return ClusterMode(value)
+    except ValueError as e:
+        modes = ", ".join(mode.value for mode in ClusterMode)
+        raise FlinkConfigError(f"{FLYT_CLUSTER_MODE_KEY} is {value!r}: one of {modes} is expected") from e
+
+
+def registration_timeout(user: Mapping[str, str]) -> int:
+    """Seconds of ``taskmanager.registration.timeout``, Flink's default unless set; at least one."""
+    raw = str(user.get(REGISTRATION_TIMEOUT_KEY) or DEFAULT_REGISTRATION_TIMEOUT)
+    try:
+        return max(math.ceil(parse_duration(raw)), 1)
+    except ValueError as e:
+        raise FlinkConfigError(f"{REGISTRATION_TIMEOUT_KEY}: {e}") from e
+
+
+def flink_config_warnings(user: Mapping[str, str]) -> List[str]:
     """Warnings about the user's Flink options: keys flyt owns and ignores, keys the mode ignores."""
     out = [
         f"{key} is set per YT job by flyt; the value from the Flink configuration is ignored"
@@ -266,7 +291,7 @@ def flink_config_warnings(config: FlytConfig, user: Mapping[str, str]) -> List[s
         for key in JVM_DEFAULT_OPTS_KEYS
         if key in user
     ]
-    if not config.is_application_cluster:
+    if cluster_mode(user) is not ClusterMode.APPLICATION:
         out += [
             f"{key} has no effect in minicluster mode: the job is one TaskManager, sized by {TM_PROCESS_SIZE_KEY}"
             for key in sorted(user)

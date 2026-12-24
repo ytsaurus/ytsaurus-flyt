@@ -21,7 +21,7 @@ def package_name(requirement: str) -> str:
 
 
 class ClusterMode(str, Enum):
-    """Topology of the Vanilla operation (``cluster_mode`` in the profile, ``flyt run --mode``)."""
+    """Topology of the Vanilla operation (the Flink option ``flyt.cluster-mode``, ``flyt run --mode``)."""
 
     MINICLUSTER = "minicluster"
     """One YT job; PyFlink starts JobManager and TaskManager inside the script's JVM."""
@@ -131,21 +131,6 @@ class FlytConfig:
     """
 
     # --- Cluster topology ---
-    cluster_mode: ClusterMode = ClusterMode.MINICLUSTER
-    """``minicluster``: one YT job runs the PyFlink script with an in-JVM MiniCluster (JobManager and
-    TaskManager share a single JVM). ``application``: a Flink application cluster with a
-    ``jobmanager`` task (one gang YT job) and a ``taskmanager`` task with ``flyt.taskmanager.replicas`` jobs.
-    The cluster's resources are Flink options (``flyt.*`` keys, ``taskmanager.memory.*``), see ``sizing`` and
-    ``application``.
-    """
-
-    discovery_timeout: int = 300
-    """Seconds a TaskManager waits for the JobManager YT job of its incarnation to advertise its RPC
-    endpoint (``application`` mode); the default matches Flink's ``taskmanager.registration.timeout``.
-    On timeout the TaskManager YT job fails and YT restarts it, so a JobManager that never gets
-    scheduled eventually fails the operation via ``max_failed_job_count``.
-    """
-
     sidecar_command: str = ""
     """Shell command started in the background in every ``application``-mode job (JobManager and
     TaskManagers) right before Flink, from the service directory with the job environment and
@@ -157,12 +142,12 @@ class FlytConfig:
     # --- Flink configuration (both modes) ---
     base_flink_conf_path: str = ""
     """Flink ``config.yaml`` (nested or flat keys): a local file or a Cypress file (``//...``). Merged over
-    flyt's defaults and under :attr:`flink_config_override`; the result is written to ``flink/conf/config.yaml``
+    flyt's defaults and under :attr:`flink_config`; the result is written to ``flink/conf/config.yaml``
     of every YT job. The JobManager and TaskManagers read it in ``application`` mode, the MiniCluster gets
     it as the script's context configuration, and options the script sets in code win in both modes.
     """
 
-    flink_config_override: Dict[str, str] = field(default_factory=dict)
+    flink_config: Dict[str, str] = field(default_factory=dict)
     """Flink options applied over :attr:`base_flink_conf_path`; ``flyt run -D KEY=VALUE`` goes over both."""
 
     def __post_init__(self) -> None:
@@ -192,23 +177,15 @@ class FlytConfig:
                 "layer_path": str(self.user_deps["layer_path"]).strip().rstrip("/"),
                 "runtime_python_packages": packages,
             }
-        mode = str(self.cluster_mode.value if isinstance(self.cluster_mode, ClusterMode) else self.cluster_mode or "")
-        try:
-            self.cluster_mode = ClusterMode(mode.strip().lower())
-        except ValueError as e:
-            raise ValueError(f"cluster_mode must be one of {[c.value for c in ClusterMode]}, got {mode!r}") from e
         # Positive integers; max_failed_job_count may also be None (resolved later from the mode).
-        for name in (
-            "discovery_timeout",
-            "max_failed_job_count",
-        ):
+        for name in ("max_failed_job_count",):
             value = getattr(self, name)
             if value is None and name == "max_failed_job_count":
                 continue
             if value is None or int(value) < 1:
                 raise ValueError(f"{name} must be >= 1, got {value!r}")
             setattr(self, name, int(value))
-        self.flink_config_override = {str(k): str(v) for k, v in (self.flink_config_override or {}).items()}
+        self.flink_config = {str(k): str(v) for k, v in (self.flink_config or {}).items()}
         self.base_flink_conf_path = (self.base_flink_conf_path or "").strip()
         self.job_yt_proxy = (self.job_yt_proxy or "").strip()
         self.sidecar_command = (self.sidecar_command or "").strip()
@@ -216,9 +193,7 @@ class FlytConfig:
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain dict (dataclass fields only)."""
-        data = asdict(self)
-        data["cluster_mode"] = self.cluster_mode.value
-        return data
+        return asdict(self)
 
     def to_yaml(self) -> str:
         """Serialize to YAML text."""
@@ -242,10 +217,6 @@ class FlytConfig:
                 stacklevel=2,
             )
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
-
-    @property
-    def is_application_cluster(self) -> bool:
-        return self.cluster_mode is ClusterMode.APPLICATION
 
 
 # Messages shared with validate_flyt_config row output
