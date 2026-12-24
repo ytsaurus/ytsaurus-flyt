@@ -26,7 +26,6 @@ import org.apache.flink.table.connector.source.lookup.AsyncLookupFunctionProvide
 import org.apache.flink.table.connector.source.lookup.LookupFunctionProvider;
 import org.apache.flink.table.connector.source.lookup.LookupOptions;
 import org.apache.flink.table.data.RowData;
-import org.apache.flink.table.functions.LookupFunction;
 import org.apache.flink.table.runtime.connector.source.ScanRuntimeProviderContext;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.RowType;
@@ -137,7 +136,7 @@ public class YtDynamicTableSource
                         rowType,
                         failOnUnavailable,
                         finalUseTls);
-        LookupFunction lookupFunction;
+        AbstractYtRowDataLookupFunction lookupFunction;
         if (pathMap.size() == 1) {
             lookupFunction = function.apply(pathMap.values().iterator().next());
         } else {
