@@ -51,13 +51,13 @@ public class YtRowDataSinkFunction extends RichSinkFunction<RowData> implements 
     private int partitionKeyColumnIndex;
     private OAuthCredentialsConfig credentialsConfig;
     private TrackableField trackableField;
-    private YtDynamicTableWriterPool pool;
+    private transient YtDynamicTableWriterPool pool;
     private final boolean eagerInitialization;
-    private YtTableAttributes tableAttributes;
-    private SerializableSupplier<RetryStrategy> retryStrategy;
+    private final YtTableAttributes tableAttributes;
+    private final SerializableSupplier<RetryStrategy> retryStrategy;
 
-    private ReshardingConfig reshardingConfig;
-    private YtWriterOptions ytWriterOptions;
+    private final ReshardingConfig reshardingConfig;
+    private final YtWriterOptions ytWriterOptions;
     private boolean useTls;
 
     @Nullable
@@ -155,7 +155,7 @@ public class YtRowDataSinkFunction extends RichSinkFunction<RowData> implements 
                 ytWriterOptions.getLocksConfig().getConfig());
 
         this.pool = YtDynamicTableWriterPool.builder()
-                .clientSupplier(this::makeYtClient)
+                .client(makeYtClient())
                 .ytConverter(ytConverters)
                 .path(path)
                 .ysonSchemaString(ysonSchemaString)
