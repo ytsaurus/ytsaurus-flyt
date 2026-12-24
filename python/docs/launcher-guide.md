@@ -23,7 +23,7 @@ The service field `version` (1 today) is there for incompatible changes of the d
 | `squashfs_layer_dirs.flyt`, `flyt_version` | required: the flyt layer `<flyt>/flyt-<flyt_version>.squashfs` and the job command `<flyt>/flyt-bootstrap-<flyt_version>.sh`. `flyt build-layer flyt` of that version uploads both |
 | `squashfs_layer_dirs.base`, `flink_version`, `runtime_python_version` | the base layer: `<base>/base-v1-flink-<flink_version>-py<runtime_python_version>.squashfs`, and `<base>/flyt_unsquashfs` next to it |
 | `pre_built_layer_paths` | the base layers instead, when set |
-| `flink_config`, `base_flink_conf_path` | Flink options of every run. The launcher reads the file (a Flink `config.yaml`, nested or flat keys), lays the keys of `flink_config` over it and passes the flat result as `FLYT_FLINK_OPTIONS` |
+| `flink_config` | Flink options of every run, a flat mapping. The launcher passes it as `FLYT_FLINK_OPTIONS` |
 | `jar_scan_folder`, `runtime_jar_basenames`, `extra_file_paths` | files of every task: the latest `<basename>-<version>.jar` of each basename in the folder, and the listed files |
 | `sidecar_command` | `FLYT_SIDECAR_COMMAND` (empty when absent) |
 | `job_yt_proxy` | `FLYT_YT_PROXY`: an HTTP proxy address the jobs can reach. A launcher that talks to YT through such a proxy may pass its own when the field is absent; one that has no such address needs the field for `application` mode |

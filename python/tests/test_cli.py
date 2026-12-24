@@ -578,6 +578,9 @@ def test_environment_publish_validates_and_writes_the_document(monkeypatch, tmp_
     env.write_text("java_home: /jdk\n", encoding="utf-8")
     result = CliRunner().invoke(cli, ["environment", "publish", str(env)], catch_exceptions=False)
     assert result.exit_code != 0 and "The environment file has fields flyt no longer reads" in result.output
+    env.write_text("base_flink_conf_path: //home/conf.yaml\n", encoding="utf-8")
+    result = CliRunner().invoke(cli, ["environment", "publish", str(env)], catch_exceptions=False)
+    assert result.exit_code != 0 and "The environment file has fields only a profile may have" in result.output
     env.write_text("squashfs_compression: brotli\n", encoding="utf-8")
     result = CliRunner().invoke(cli, ["environment", "publish", str(env)], catch_exceptions=False)
     assert result.exit_code != 0 and "squashfs_compression must be one of" in result.output
