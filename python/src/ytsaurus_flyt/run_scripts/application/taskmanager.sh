@@ -23,8 +23,11 @@ TM_PID=$!
 # A standalone TaskManager never exits on its own: once the JobManager job has completed (the driver
 # exited 0), stop it and exit 0, so the operation completes.
 _FLYT_JM_DONE="$ROOT_DIR/.flyt_jobmanager_completed"
-( "${{FLYT_HELPER[@]}}" wait-job-completed --operation-id "$YT_OPERATION_ID" --job-id "$JM_JOB_ID" \
-    && touch "$_FLYT_JM_DONE" && kill -TERM "$TM_PID" ) 1>&2 &
+# The helper must not outlive the TaskManager: it holds the job's stderr, and YT would not restart the job.
+( "${{FLYT_HELPER[@]}}" wait-job-completed --operation-id "$YT_OPERATION_ID" --job-id "$JM_JOB_ID" &
+    _helper_pid=$!
+    trap 'kill "$_helper_pid"' TERM
+    wait "$_helper_pid" && touch "$_FLYT_JM_DONE" && kill -TERM "$TM_PID" ) 1>&2 &
 _FLYT_WATCH_PID=$!
 wait "$TM_PID" && EXIT_CODE=0 || EXIT_CODE=$?
 kill "$_FLYT_WATCH_PID" 2>/dev/null || true

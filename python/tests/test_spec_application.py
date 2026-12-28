@@ -430,3 +430,17 @@ def test_minicluster_runner_runs_a_module_job(monkeypatch, tmp_path):
     with contextlib.redirect_stdout(out):
         runner.main(["/conf", "-m", "flyt_test_module_job", "../script.sql", "--row-limit", "5"])
     assert out.getvalue().strip() == '["../script.sql", "--row-limit", "5"]'
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_a_lost_taskmanager_leaves_no_process_that_holds_the_stderr_of_the_job():
+    script = _script(_build(_app_config())["tasks"][TASKMANAGER_TASK])
+    start, end = (
+        script.index('( "${FLYT_HELPER[@]}" wait-job-completed'),
+        script.index('echo "FLINK TASKMANAGER FINISHED'),
+    )
+    # the helper is a process that ignores its arguments and outlives the test
+    setup = "set -e\nFLYT_HELPER=(bash -c 'exec sleep 30')\n(sleep 1; exit 3) & TM_PID=$!\n"
+    code = setup + script[start:end] + "exit $EXIT_CODE\n"
+    result = subprocess.run(["bash", "-c", code], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 3, result.stderr
