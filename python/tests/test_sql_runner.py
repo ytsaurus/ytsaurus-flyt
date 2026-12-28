@@ -109,9 +109,6 @@ def test_runner_submits_jobs_where_they_stand_and_collects_queries(capsys) -> No
 
             return S()
 
-        def print(self):
-            pass
-
         def get_job_client(self):
             return self.job_client
 
@@ -186,6 +183,13 @@ def test_runner_submits_jobs_where_they_stand_and_collects_queries(capsys) -> No
         with pytest.raises(RuntimeError, match="one job at a time and job a of the script is running"):
             single.run([stmt])
     assert env.executed == [script[0], script[2], "SHOW TABLES"]
+    # the result of SHOW is reported as the one of a query, the result mode is not applied to it
+    capsys.readouterr()
+    shown = r.SqlScriptRunner(FakeEnv())
+    shown.run(["SET 'flyt.sql.result-mode' = 'changelog'", "SHOW TABLES"])
+    err = capsys.readouterr().err
+    assert '"event": "query_result", "row_count": 3, "truncated": false, "columns": ["n"]' in err
+    assert err.count('"event": "row"') == 3 and shown.query_count == 1
 
 
 def test_query_of_a_restarted_job_fails_with_the_error_of_the_job(monkeypatch) -> None:

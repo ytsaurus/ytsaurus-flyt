@@ -23,7 +23,7 @@ The table is not the list of supported statements: it holds the kinds the runner
 | `SET 'k' = 'v'` | Sets the option for the statements after it, see [Options](#options). A bare `SET` does nothing | Flink's SQL client and SQL Gateway implement `SET` and `RESET`, `execute_sql` does not |
 | `RESET 'k'`, `RESET` | The option, or every option the script has set, is the one of the job's Flink configuration again | |
 | `SELECT`, `WITH`, `VALUES`, a query in parentheses | Up to `flyt.sql.result-row-limit` rows (default 1000) are fetched and reported as `row` [events](#progress), then the query is cancelled, see [Query results](#query-results) | The rows have to be fetched, and a streaming query never ends |
-| `SHOW`, `DESCRIBE`, `DESC`, `EXPLAIN`, `CALL` | The result is printed to the job's stderr | Their result is rows as well |
+| `SHOW`, `DESCRIBE`, `DESC`, `EXPLAIN`, `CALL` | The result is reported as the one of a query, up to `flyt.sql.result-row-limit` rows | Their result is rows as well |
 
 Every other statement goes to Flink: `CREATE`, `DROP`, `ALTER`, `USE`, `LOAD`, `ADD JAR`, `TRUNCATE`, `INSERT`,
 `EXECUTE STATEMENT SET BEGIN ... END`, `CREATE TABLE ... AS SELECT` and so on. Statements that only Flink's SQL
@@ -62,8 +62,8 @@ A value of these options that the runner cannot use fails the script before a qu
 `SET`, or at the first query when it comes from a leading `SET` or from the job's Flink configuration.
 
 `flyt run` prints the result of every query as a table once the operation ends, with a line break or a tab of
-a value shown as `\n` or `\t`. The results of `SHOW`, `DESCRIBE`, `EXPLAIN` and `CALL` are not tables: they stay
-on the stderr of the job that ran the script.
+a value shown as `\n` or `\t`. The results of `SHOW`, `DESCRIBE`, `EXPLAIN` and `CALL` are printed the same way;
+`flyt.sql.result-mode` and the result timeouts do not apply to them.
 
 - A script that fails still prints the queries that ran before the failure, then the statement that failed, and
   `flyt run` exits with an error.
