@@ -123,7 +123,7 @@ class SqlScriptRunner:
         if kind == StatementKind.QUERY:
             self._run_query(stmt)
         elif kind == StatementKind.SHOW:
-            self.t_env.execute_sql(stmt).print()
+            self._run_show(stmt)
         else:
             # DDL returns no job; INSERT, a statement set, CREATE TABLE AS, UPDATE or DELETE submits one.
             result = self.t_env.execute_sql(stmt)
@@ -196,6 +196,16 @@ class SqlScriptRunner:
         # an event per row: other lines of the job's log may come between them
         for row in rows:
             _emit("row", values=row)
+
+    def _run_show(self, stmt: str) -> None:
+        # the result is bounded and is no changelog: the timeouts and the result mode are not for it
+        self.query_count += 1
+        result = self.t_env.execute_sql(stmt)
+        rows, truncated = collect_rows(result, self._result_row_limit())
+        columns = result.get_table_schema().get_field_names()
+        _emit("query_result", row_count=len(rows), truncated=truncated, columns=columns)
+        for _, row in rows:
+            _emit("row", values=[None if v is None else str(v) for v in row])
 
     def _result_row_limit(self) -> int:
         value = self.t_env.get_config().get(RESULT_ROW_LIMIT_KEY, "").strip()
