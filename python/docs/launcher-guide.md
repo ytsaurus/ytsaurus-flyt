@@ -25,6 +25,7 @@ The service field `version` (1 today) is there for incompatible changes of the d
 | `pre_built_layer_paths` | the base layers instead, when set |
 | `flink_config` | Flink options of every run, a flat mapping. The launcher passes it as `FLYT_FLINK_OPTIONS` |
 | `jar_scan_folder`, `runtime_jar_basenames`, `extra_file_paths` | files of every task: the latest `<basename>-<version>.jar` of each basename in the folder, and the listed files |
+| `flink_plugin_basenames` | the same for the JARs of Flink plugins, which `FLYT_FLINK_PLUGINS` names as well |
 | `sidecar_command` | `FLYT_SIDECAR_COMMAND` (empty when absent) |
 | `job_yt_proxy` | `FLYT_YT_PROXY`: an HTTP proxy address the jobs can reach. A launcher that talks to YT through such a proxy may pass its own when the field is absent; one that has no such address needs the field for `application` mode |
 | `max_failed_job_count` | the operation's limit; flyt's default is 10, or `max(10, 5 * flyt.taskmanager.replicas)` in `application` mode |
@@ -54,6 +55,7 @@ The service field `version` (1 today) is there for incompatible changes of the d
 | `FLYT_FLINK_OPTIONS` | JSON, a flat mapping of strings: the Flink options of the run, `flyt.cluster-mode` among them, e.g. the environment's with those of one query over them |
 | `FLYT_ROLE` | `jobmanager` or `taskmanager`, as the task is named; unset in `minicluster` mode |
 | `FLYT_SQUASHFS_LAYERS` | the layers that travel as files, see above |
+| `FLYT_FLINK_PLUGINS` | file names of the JARs that go to `flink/plugins` instead of `flink/lib`, space-separated; unset without plugins |
 | `FLYT_PYTHON_VERSION` | `runtime_python_version`, when set; read with `pre_built_layer_paths`: the jobs run `/usr/bin/python<version>` unless `extra_environment` sets `PYTHON_BIN` |
 | `FLYT_YT_PROXY` | the YT HTTP proxy as the jobs reach it. `application` mode needs it for JobManager discovery; in both modes the job puts the address of the Flink Web UI into the operation's description (`runtime_parameters/annotations/description`, key `Flink Web UI`) when it is set |
 | `YT_ALLOW_HTTP_REQUESTS_TO_YT_FROM_JOB` | `1` |
@@ -104,3 +106,5 @@ them: with invalid options, for example another `taskmanager.memory.*` key witho
 
 Every task has `copy_files: true` (the job changes its files in the sandbox), `memory_reserve_factor: 1.0` and
 `max_speculative_job_count_per_task: 0`; with `layer_paths` also `tmpfs_path: "."`.
+With `flyt.taskmanager.disk.size` the tasks `flink_minicluster` and `taskmanager` have `disk_request` instead of
+`tmpfs_path`: `disk_space` from that option, `medium_name` and `account` from `flyt.taskmanager.disk.medium` and `.account`.

@@ -124,7 +124,11 @@ With `--wheel` only, pass the script path as it appears inside the unpacked whee
 
 ## JARs
 
-JAR filenames follow `<basename>-<version>.jar`. Place them under `jar_scan_folder` and list the basenames in `runtime_jar_basenames`; resolution picks the latest semver per basename, and the JARs are staged as [`file_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options) into `flink/lib` at runtime.
+JAR filenames follow `<basename>-<version>.jar`. Place them under `jar_scan_folder` and list the basenames in `runtime_jar_basenames`; resolution picks the latest semver per basename, and the JARs are staged as [`file_paths`](https://ytsaurus.tech/docs/en/user-guide/data-processing/operations/operations-options#user-script-options) into `flink/lib` at runtime. JARs that are Flink plugins, such as `flink-s3-fs-presto`, go to `flink_plugin_basenames` and are staged into `flink/plugins`.
+
+## State and checkpoints
+
+Checkpoints in S3, RocksDB on the node's disk, recovery after a lost JobManager and starting from a savepoint: [docs/state.md](docs/state.md).
 
 ## Credentials
 

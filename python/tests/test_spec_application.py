@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -430,3 +431,83 @@ def test_minicluster_runner_runs_a_module_job(monkeypatch, tmp_path):
     with contextlib.redirect_stdout(out):
         runner.main(["/conf", "-m", "flyt_test_module_job", "../script.sql", "--row-limit", "5"])
     assert out.getvalue().strip() == '["../script.sql", "--row-limit", "5"]'
+
+
+def test_taskmanager_disk_replaces_the_tmpfs_sandbox():
+    disk = {"flyt.taskmanager.disk.size": "10g"}
+    spec = _build(_app_config(flink_config=disk))
+    jm, tm = spec["tasks"][JOBMANAGER_TASK], spec["tasks"][TASKMANAGER_TASK]
+    assert tm["disk_request"] == {"disk_space": 10 * 1024**3} and "tmpfs_path" not in tm
+    assert jm["tmpfs_path"] == "." and "disk_request" not in jm
+    mini = _minicluster_spec(FlytConfig(service_name="svc", flink_config=disk))["tasks"][MINICLUSTER_TASK]
+    assert mini["disk_request"] == {"disk_space": 10 * 1024**3} and "tmpfs_path" not in mini
+    # Flink's local files go to that disk; the JobManager's sandbox is still a tmpfs
+    for task, on_disk in ((tm, True), (mini, True), (jm, False)):
+        config = job_flink_config({**task["environment"], "ROOT_DIR": "/slot/1"})
+        assert ("io.tmp.dirs: /slot/1/tmp\n" in config) is on_disk
+
+
+def test_high_availability_cluster_id_is_the_operation():
+    def config(**flink_config):
+        task = _build(_app_config(flink_config=flink_config))["tasks"][JOBMANAGER_TASK]
+        return job_flink_config({**task["environment"], "YT_OPERATION_ID": "1-2-3-4"})
+
+    assert "high-availability.cluster-id" not in config()
+    assert "high-availability.cluster-id: 1-2-3-4\n" in config(**{"high-availability.type": "zookeeper"})
+    own = {"high-availability.type": "zookeeper", "high-availability.cluster-id": "mine"}
+    assert "high-availability.cluster-id: mine\n" in config(**own)
+
+
+def test_jobmanager_restores_the_job_from_the_configured_path():
+    def script(**flink_config):
+        return _script(_build(_app_config(flink_config=flink_config))["tasks"][JOBMANAGER_TASK])
+
+    assert "--fromSavepoint" not in script()
+    restored = script(
+        **{"execution.state-recovery.path": "s3p://b/a dir", "execution.state-recovery.claim-mode": "CLAIM"}
+    )
+    assert "PythonDriver --fromSavepoint 's3p://b/a dir' --restoreMode CLAIM \\\n" in restored
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_plugins_get_directories_of_their_own_and_other_jars_go_to_lib(tmp_path):
+    config = _app_config()
+    params = _op()
+    params.flink_plugin_paths = ["//home/jars/flink-s3-fs-presto-1.20.1.jar"]
+    task = build_vanilla_operation_spec(
+        title="t",
+        job_command="pipeline.py",
+        config=config,
+        operation_params=params,
+        secure_vault={},
+        bootstrap_path="//home/flyt/flyt-bootstrap-1.0.sh",
+        cluster=resolve_flink_cluster(config),
+        yt_client=_CLIENT,
+    ).build()["tasks"][TASKMANAGER_TASK]
+    assert task["environment"]["FLYT_FLINK_PLUGINS"] == "flink-s3-fs-presto-1.20.1.jar"
+    lib, plugins = tmp_path / "flink" / "lib", tmp_path / "flink" / "plugins"
+    lib.mkdir(parents=True)
+    for name in ("flink-s3-fs-presto-1.20.1.jar", "flink-yson-1.0.0.jar"):
+        (tmp_path / name).touch()
+    script = _script(task)
+    start = script.index("echo 'Running common/03_prepare_libs.sh")
+    fragment = script[start : script.index("echo 'Running common/04")]
+    env = {"PATH": os.environ["PATH"], "FLINK_LIB_DIR": str(lib), "FLINK_PLUGINS_DIR": str(plugins)}
+    env["FLYT_FLINK_PLUGINS"] = task["environment"]["FLYT_FLINK_PLUGINS"]
+    subprocess.run(["bash", "-e", "-c", fragment], cwd=tmp_path, env=env, check=True, capture_output=True)
+    assert [p.name for p in lib.iterdir()] == ["flink-yson-1.0.0.jar"]
+    assert (plugins / "flink-s3-fs-presto-1.20.1" / "flink-s3-fs-presto-1.20.1.jar").is_file()
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_a_lost_taskmanager_leaves_no_process_that_holds_the_stderr_of_the_job():
+    script = _script(_build(_app_config())["tasks"][TASKMANAGER_TASK])
+    start, end = (
+        script.index('( "${FLYT_HELPER[@]}" wait-job-completed'),
+        script.index('echo "FLINK TASKMANAGER FINISHED'),
+    )
+    # the helper is a process that ignores its arguments and outlives the test
+    setup = "set -e\nFLYT_HELPER=(bash -c 'exec sleep 30')\n(sleep 1; exit 3) & TM_PID=$!\n"
+    code = setup + script[start:end] + "exit $EXIT_CODE\n"
+    result = subprocess.run(["bash", "-c", code], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 3, result.stderr

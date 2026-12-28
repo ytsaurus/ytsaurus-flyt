@@ -68,7 +68,8 @@ Overridable. The memory keys apply where Flink's memory model lays out a TaskMan
 | `parallelism.default` | 1 until you size the cluster. Once `flyt.taskmanager.cpu.cores`, `taskmanager.numberOfTaskSlots` or (in `application`) `flyt.taskmanager.replicas` is set, even to its default: the TaskManager cpu in `minicluster`, every slot of the cluster (`flyt.taskmanager.replicas * slots`) in `application` | parallelism of operators that set none. Above 1 the rows of a query are spread over parallel tasks and may reach a sink in another order |
 | `taskmanager.memory.process.size` | `4g` | a TaskManager's Flink JVM, and its YT container |
 | `taskmanager.memory.task.off-heap.size` | 1/8 of `process.size` | direct memory of the tasks: netty of the YTsaurus connectors, gRPC of Python UDFs |
-| `taskmanager.memory.managed.fraction` | `0.1` (Flink: 0.4) | share of Flink memory managed by Flink; with state on the heap, only the Python UDF workers' budget |
+| `taskmanager.memory.managed.fraction` | `0.1`; Flink's 0.4 with `state.backend.type: rocksdb` | share of Flink memory managed by Flink; with state on the heap, only the Python UDF workers' budget |
+| `flyt.taskmanager.disk.size`, `.medium`, `.account` | not set | the disk of a TaskManager's sandbox, for [state](state.md#local-state-on-disk) that does not fit into memory |
 | `taskmanager.memory.jvm-overhead.min` | `512m`; not set when you set `jvm-overhead.max` | lower bound of Flink's JVM overhead: the JVM's native memory and everything else in the container (bash, the discovery helper, a sidecar, Python workers above their managed budget) |
 | `jobmanager.memory.process.size` | `2560m` | the JobManager's Flink JVM, and its YT container |
 | `jobmanager.memory.jvm-overhead.min` | `512m`; not set when you set `jvm-overhead.max` | the same for the JobManager, whose container also holds the PyFlink driver |
@@ -83,7 +84,7 @@ flyt run -D flyt.taskmanager.cpu.cores=4 -D taskmanager.memory.process.size=12g 
 
 ## flyt options
 
-The `flyt.*` keys are flyt's own options: `flyt.cluster-mode` for the [mode](application-mode.md) of the cluster, and `flyt.taskmanager.replicas`, `flyt.taskmanager.cpu.cores`, `flyt.jobmanager.cpu.cores` for its YT resources. They are set in any layer above and stay in `config.yaml`, where Flink ignores them; defaults are in [Resources](#resources).
+The `flyt.*` keys are flyt's own options: `flyt.cluster-mode` for the [mode](application-mode.md) of the cluster, and `flyt.taskmanager.replicas`, `flyt.taskmanager.cpu.cores`, `flyt.jobmanager.cpu.cores`, `flyt.taskmanager.disk.*` for its YT resources. They are set in any layer above and stay in `config.yaml`, where Flink ignores them; defaults are in [Resources](#resources).
 
 ## Keys flyt owns
 
@@ -91,7 +92,7 @@ A value from any layer is ignored, with a warning unless it equals flyt's own:
 
 | Keys | flyt's value | Why |
 |---|---|---|
-| `rest.port`, `jobmanager.rpc.port`, `blob.server.port` | 27050, 27051, 27052 | TaskManagers find the JobManager there, and the Flink Web UI listens on `rest.port` |
+| `rest.port`, `jobmanager.rpc.port` and `high-availability.jobmanager.port`, `blob.server.port` | 27050, 27051, 27052 | TaskManagers find the JobManager there, and the Flink Web UI listens on `rest.port` |
 | `rest.bind-address`, `jobmanager.bind-host`, `taskmanager.bind-host` | `0.0.0.0` | other YT jobs and the user's browser reach the processes on any of the job's addresses |
 | `taskmanager.rpc.port`, `taskmanager.data.port` | `0` (random) | fixed ports collide when TaskManagers share an exec node |
 | `taskmanager.cpu.cores` | the TaskManager cpu | the container cpu: `flyt.taskmanager.cpu.cores` |

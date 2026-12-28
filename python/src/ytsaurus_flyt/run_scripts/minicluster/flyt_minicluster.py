@@ -17,6 +17,9 @@ def install_context_environment(conf_dir):
 
     jvm = get_gateway().jvm
     conf = jvm.org.apache.flink.configuration.GlobalConfiguration.loadConfiguration(conf_dir)
+    # The MiniCluster does not initialize the file systems: without this Flink ignores plugins/ and s3.* options.
+    plugins = jvm.org.apache.flink.core.plugin.PluginUtils.createPluginManagerFromRootFolder(conf)
+    jvm.org.apache.flink.core.fs.FileSystem.initialize(conf, plugins)
     # A local (MiniCluster) executor that waits for the job: a detached one would end with the script.
     conf.setString("execution.target", "local")
     conf.setString("execution.attached", "true")

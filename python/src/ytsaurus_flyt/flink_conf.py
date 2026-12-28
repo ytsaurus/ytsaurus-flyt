@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence
 
 import yaml
 
@@ -40,11 +40,25 @@ TM_CPU_CORES_KEY = "taskmanager.cpu.cores"
 FLYT_JM_CPU_KEY = "flyt.jobmanager.cpu.cores"
 FLYT_TM_CPU_KEY = "flyt.taskmanager.cpu.cores"
 FLYT_TM_REPLICAS_KEY = "flyt.taskmanager.replicas"
+# The disk of a TaskManager's sandbox (YT disk_request), for state that does not fit into memory.
+FLYT_TM_DISK_SIZE_KEY = "flyt.taskmanager.disk.size"
+FLYT_TM_DISK_MEDIUM_KEY = "flyt.taskmanager.disk.medium"
+FLYT_TM_DISK_ACCOUNT_KEY = "flyt.taskmanager.disk.account"
 # The topology of the operation: a value of ClusterMode, minicluster when absent.
 FLYT_CLUSTER_MODE_KEY = "flyt.cluster-mode"
 # Flink's own limit of a TaskManager's registration; flyt waits as long for the JobManager's address before it.
 REGISTRATION_TIMEOUT_KEY = "taskmanager.registration.timeout"
 DEFAULT_REGISTRATION_TIMEOUT = "5 min"
+# Options of the job's state, each with its deprecated name.
+STATE_BACKEND_KEYS = ("state.backend.type", "state.backend")
+HA_TYPE_KEYS = ("high-availability.type", "high-availability")
+HA_CLUSTER_ID_KEY = "high-availability.cluster-id"
+RESTORE_PATH_KEYS = ("execution.state-recovery.path", "execution.savepoint.path")
+RESTORE_IGNORE_UNCLAIMED_KEYS = (
+    "execution.state-recovery.ignore-unclaimed-state",
+    "execution.savepoint.ignore-unclaimed-state",
+)
+RESTORE_CLAIM_MODE_KEYS = ("execution.state-recovery.claim-mode", "execution.savepoint-restore-mode")
 # jvm-overhead.min/max/fraction under each role's prefix: flyt sets min unless the user bounds the overhead.
 _JVM_OVERHEAD_KEYS = ("jvm-overhead.min", "jvm-overhead.max", "jvm-overhead.fraction")
 # Keys flyt sets itself plus the overhead; any other memory key of the role turns flyt's memory defaults off.
@@ -66,7 +80,7 @@ FLINK_BLOB_SERVER_PORT = 27052
 TASKMANAGER_TASK_OFF_HEAP_FRACTION = 0.125
 # Flink reserves 40% for managed memory (RocksDB, batch operators, Python UDF workers). flyt jobs keep
 # state on the heap and their Python UDFs are light, so managed memory is only the Python workers'
-# budget; 10% leaves the rest to task heap.
+# budget; 10% leaves the rest to task heap. RocksDB lives in managed memory: with it Flink's default stays.
 TASKMANAGER_MANAGED_MEMORY_FRACTION = "0.1"
 # A JVM that survives an OutOfMemoryError hangs in GC, misses heartbeats and is never restarted by YT.
 JVM_EXIT_ON_OOM_OPT = "-XX:+ExitOnOutOfMemoryError"
@@ -90,6 +104,8 @@ REST_BIND_PORT_KEY = "rest.bind-port"
 FLYT_NETWORK_OPTIONS: Mapping[str, str] = {
     "rest.port": str(FLINK_REST_PORT),
     "jobmanager.rpc.port": str(FLINK_JOBMANAGER_RPC_PORT),
+    # The RPC port under ZooKeeper high availability, random by default.
+    "high-availability.jobmanager.port": str(FLINK_JOBMANAGER_RPC_PORT),
     "blob.server.port": str(FLINK_BLOB_SERVER_PORT),
     "rest.bind-address": "0.0.0.0",
     "jobmanager.bind-host": "0.0.0.0",
@@ -244,8 +260,34 @@ def taskmanager_memory_defaults(props: Dict[str, str], user: Mapping[str, str], 
     if not custom_memory_keys(user, TM_MEMORY_PREFIX, TM_MEMORY_DEFAULT_KEYS):
         props[TM_PROCESS_SIZE_KEY] = mebibytes(process_size)
         props[TM_TASK_OFF_HEAP_KEY] = mebibytes(int(process_size * TASKMANAGER_TASK_OFF_HEAP_FRACTION))
-        props[TM_MANAGED_FRACTION_KEY] = TASKMANAGER_MANAGED_MEMORY_FRACTION
+        if "rocksdb" not in first_option(user, STATE_BACKEND_KEYS).lower():
+            props[TM_MANAGED_FRACTION_KEY] = TASKMANAGER_MANAGED_MEMORY_FRACTION
         jvm_overhead_default(props, user, TM_MEMORY_PREFIX)
+
+
+def first_option(user: Mapping[str, str], keys: Sequence[str]) -> str:
+    """The value of the first of ``keys`` that is set, empty when none is."""
+    return next((str(user[key]).strip() for key in keys if str(user.get(key) or "").strip()), "")
+
+
+def high_availability_enabled(user: Mapping[str, str]) -> bool:
+    return first_option(user, HA_TYPE_KEYS).lower() not in ("", "none")
+
+
+def restore_arguments(user: Mapping[str, str]) -> List[str]:
+    """Arguments of ``standalone-job.sh`` for the ``execution.state-recovery.*`` options: it resets the claim mode and
+    ignore-unclaimed-state of ``config.yaml`` to Flink's defaults."""
+    path = first_option(user, RESTORE_PATH_KEYS)
+    if not path:
+        return []
+    args = ["--fromSavepoint", path]
+    if first_option(user, RESTORE_IGNORE_UNCLAIMED_KEYS).lower() == "true":
+        args.append("--allowNonRestoredState")
+    claim_mode = first_option(user, RESTORE_CLAIM_MODE_KEYS)
+    if claim_mode:
+        # Its newer name, --claimMode, is unknown to Flink before 1.20.
+        args += ["--restoreMode", claim_mode]
+    return args
 
 
 def cluster_mode(user: Mapping[str, str]) -> ClusterMode:
@@ -305,6 +347,11 @@ def flink_config_warnings(user: Mapping[str, str]) -> List[str]:
             for key in (FLYT_JM_CPU_KEY, FLYT_TM_REPLICAS_KEY)
             if key in user
         ]
+        if high_availability_enabled(user):
+            out.append(
+                f"{HA_TYPE_KEYS[0]} does not recover the job in minicluster mode: a restarted YT job runs the script "
+                "anew; use application mode"
+            )
         if TASK_SLOTS_KEY in user:
             out.append(
                 f"{TASK_SLOTS_KEY} is not needed in minicluster mode: the MiniCluster gets as many slots as the "

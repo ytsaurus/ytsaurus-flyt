@@ -13,11 +13,12 @@ export FLYT_SCRIPT_FAILED_FILE="$ROOT_DIR/.flyt_script_failed"
 # /jobmanager/config), so jobmanager.rpc.address must be the address they can reach.
 # Per-container values first (the rest is in config.yaml): addresses, and the YT job id that
 # TaskManagers check in /jobmanager/config when they probe a shared node address. Then the
-# driver's own arguments (PythonDriver parses -pym and the rest; the Python executables come from config.yaml).
+# job's restore settings, which standalone-job.sh does not take from config.yaml, and the driver's own arguments
+# (PythonDriver parses -pym and the rest; the Python executables come from config.yaml).
 "$FLINK_HOME/bin/standalone-job.sh" start-foreground \
     "-Djobmanager.rpc.address=$JM_HOST" "-Drest.address=$REST_HOST" \
     "-Dflyt.yt.job-id=$YT_JOB_ID" \
-    --job-classname org.apache.flink.client.python.PythonDriver \
+    --job-classname org.apache.flink.client.python.PythonDriver {restore_args} \
     -pym ytsaurus_flyt.run_scripts.user_script "$@" 1>&2 \
     && EXIT_CODE=0 || EXIT_CODE=$?
 echo "FLINK JOBMANAGER FINISHED (exit code: $EXIT_CODE)" 1>&2
