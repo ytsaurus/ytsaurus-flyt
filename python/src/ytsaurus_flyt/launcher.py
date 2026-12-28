@@ -135,6 +135,8 @@ def launch_vanilla_job(
         bootstrap_path = flyt_bootstrap_path(config)
         operation_params.file_paths.append(bootstrap_path)
         operation_params.file_paths.extend(all_flink_lib_jar_yt_paths)
+        operation_params.flink_plugin_paths = flink_jars.plugin_yt_paths
+        operation_params.file_paths.extend(operation_params.flink_plugin_paths)
 
         if wheel_remote_path:
             operation_params.file_paths.append(wheel_remote_path)

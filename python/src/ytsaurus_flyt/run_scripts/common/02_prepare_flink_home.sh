@@ -16,12 +16,12 @@ if [ ! -d "$FLINK_LIB_DIR" ]; then
 
     if [ -n "$_flink_dist" ] && [ -d "$_flink_dist/lib" ]; then
         echo "Linking Flink from $_flink_dist" 1>&2
-        # lib/, conf/ and log/ stay writable: jars and config.yaml are added there. opt/ is a real
+        # lib/, plugins/, conf/ and log/ stay writable: jars and config.yaml are added there. opt/ is a real
         # directory too: Flink finds flink-python there with a walk that does not follow a linked root.
-        mkdir -p "$FLINK_LIB_DIR" "$FLINK_OPT_DIR" "$FLINK_LOG_DIR" "$FLINK_CONF_DIR"
+        mkdir -p "$FLINK_LIB_DIR" "$FLINK_OPT_DIR" "$FLINK_PLUGINS_DIR" "$FLINK_LOG_DIR" "$FLINK_CONF_DIR"
         ln -s "$_flink_dist/lib/"* "$FLINK_LIB_DIR"/
         ln -s "$_flink_dist/opt/"* "$FLINK_OPT_DIR"/ 2>/dev/null || true
-        [ -d "$_flink_dist/plugins" ] && ln -s "$_flink_dist/plugins" "$FLINK_PLUGINS_DIR"
+        ln -s "$_flink_dist/plugins/"* "$FLINK_PLUGINS_DIR"/ 2>/dev/null || true
         cp -r "$_flink_dist/conf/"* "$FLINK_CONF_DIR" 2>/dev/null || true
     else
         # Discovery failed — print diagnostics to help the user debug.

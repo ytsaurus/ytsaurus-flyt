@@ -91,7 +91,7 @@ The layers flyt builds travel as operation files and `bootstrap.sh` unpacks them
 `bootstrap.sh` picks them by the rule of [docs/layers.md](docs/layers.md#python-and-java), looking for the bundled `python-dist/` in the sandbox and at `/`. The job writes the interpreter into `config.yaml` as `python.executable`, since only it knows the path.
 
 #### JARs
-Resolved by basename under `jar_scan_folder` and staged as operation files into `flink/lib` ([README](README.md#jars)).
+Resolved by basename under `jar_scan_folder` and staged as operation files into `flink/lib`, Flink plugins into `flink/plugins` ([README](README.md#jars)).
 
 ## Code layout
 

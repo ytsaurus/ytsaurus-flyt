@@ -20,13 +20,16 @@ from typing import Dict, Mapping
 from ytsaurus_flyt.application import application_cluster
 from ytsaurus_flyt.config import ClusterMode, FlytConfig
 from ytsaurus_flyt.flink_conf import (
+    FLYT_TM_DISK_SIZE_KEY,
+    HA_CLUSTER_ID_KEY,
     FlinkConfigError,
     cluster_mode,
     flink_config_warnings,
+    high_availability_enabled,
     render_flink_config_yaml,
 )
 from ytsaurus_flyt.minicluster import minicluster
-from ytsaurus_flyt.run_script import FLINK_CONF_FILENAME, build_run_script
+from ytsaurus_flyt.run_script import FLINK_CONF_FILENAME, JOBMANAGER_TASK, build_run_script
 
 COMMAND_ENV = "FLYT_COMMAND"
 SERVICE_NAME_ENV = "FLYT_SERVICE_NAME"
@@ -68,6 +71,11 @@ def job_flink_config(environment: Mapping[str, str]) -> str:
     root = environment.get("ROOT_DIR")
     in_sandbox = bool(root) and python.startswith(root.rstrip("/") + "/")
     props.setdefault("python.executable", os.path.basename(python) if in_sandbox else python)
+    if high_availability_enabled(flink_options) and environment.get("YT_OPERATION_ID"):
+        # Flink derives the job id from it: the same for every incarnation, another one for the next operation.
+        props.setdefault(HA_CLUSTER_ID_KEY, environment["YT_OPERATION_ID"])
+    if flink_options.get(FLYT_TM_DISK_SIZE_KEY) and environment.get(FLYT_ROLE_ENV) != JOBMANAGER_TASK and root:
+        props.setdefault("io.tmp.dirs", os.path.join(root, "tmp"))
     return render_flink_config_yaml(props)
 
 

@@ -13,6 +13,7 @@ from ytsaurus_flyt.flink_conf import (
     load_flink_conf_file,
     registration_timeout,
     render_flink_config_yaml,
+    restore_arguments,
     user_flink_config,
 )
 from ytsaurus_flyt.minicluster import minicluster
@@ -254,3 +255,52 @@ def test_render_flink_config_yaml_keeps_values_as_strings_on_one_line():
     # Flink's bash scripts grep env.java.* line by line: a folded value would be cut
     assert f"env.java.opts.all: {long_opts}" in text.splitlines()
     assert yaml.safe_load(text) == {"a.key": "0.1", "b.key": "true", "c.key": "x y", "env.java.opts.all": long_opts}
+
+
+@pytest.mark.parametrize("props_of", [_props, _mini_props])
+def test_rocksdb_gets_flinks_managed_memory(props_of):
+    fraction = "taskmanager.memory.managed.fraction"
+    assert fraction not in props_of({"state.backend.type": "rocksdb"})
+    assert fraction not in props_of({"state.backend": "rocksdb"})
+    assert props_of({"state.backend.type": "hashmap"})[fraction] == "0.1"
+    assert props_of({"state.backend.type": "rocksdb", fraction: "0.2"})[fraction] == "0.2"
+
+
+def test_high_availability_recovers_the_job_in_application_mode_only():
+    user = {"high-availability.type": "zookeeper"}
+    assert flink_config_warnings({**APPLICATION, **user}) == []
+    (warning,) = flink_config_warnings(user)
+    assert "high-availability.type does not recover the job in minicluster mode" in warning
+    assert _props(user)["high-availability.jobmanager.port"] == "27051"
+
+
+def test_restore_arguments_carry_every_state_recovery_option():
+    assert restore_arguments({"execution.state-recovery.claim-mode": "CLAIM"}) == []
+    path = {"execution.state-recovery.path": "s3p://b/savepoint-1"}
+    assert restore_arguments(path) == ["--fromSavepoint", "s3p://b/savepoint-1"]
+    assert restore_arguments(
+        {
+            **path,
+            "execution.state-recovery.claim-mode": "CLAIM",
+            "execution.state-recovery.ignore-unclaimed-state": "true",
+        }
+    ) == ["--fromSavepoint", "s3p://b/savepoint-1", "--allowNonRestoredState", "--restoreMode", "CLAIM"]
+    # the names of Flink before 1.20
+    assert restore_arguments(
+        {"execution.savepoint.path": "s3p://b/s", "execution.savepoint-restore-mode": "CLAIM"}
+    ) == [
+        "--fromSavepoint",
+        "s3p://b/s",
+        "--restoreMode",
+        "CLAIM",
+    ]
+
+
+def test_taskmanager_disk_needs_a_size():
+    disk = {"flyt.taskmanager.disk.size": "50g", "flyt.taskmanager.disk.medium": "ssd"}
+    expected = {"disk_space": 50 * 1024**3, "medium_name": "ssd"}
+    assert minicluster(disk).disk_request == expected
+    assert application_cluster(disk).resources.taskmanager_size.disk_request == expected
+    assert minicluster({}).disk_request is None
+    with pytest.raises(FlinkConfigError, match="flyt.taskmanager.disk.account needs flyt.taskmanager.disk.size"):
+        minicluster({"flyt.taskmanager.disk.account": "team"})

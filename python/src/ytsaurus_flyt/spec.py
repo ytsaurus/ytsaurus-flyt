@@ -31,6 +31,8 @@ FLYT_YT_PROXY_ENV = "FLYT_YT_PROXY"
 # Environment read by run_scripts/bootstrap.sh: the layers to unpack, and the Python of a pre-built base.
 FLYT_SQUASHFS_LAYERS_ENV = "FLYT_SQUASHFS_LAYERS"
 FLYT_PYTHON_VERSION_ENV = "FLYT_PYTHON_VERSION"
+# Environment read by run_scripts/common/03_prepare_libs.sh: the JARs that are Flink plugins.
+FLYT_FLINK_PLUGINS_ENV = "FLYT_FLINK_PLUGINS"
 
 # Vanilla task names: one task per role in application mode (JOBMANAGER_TASK, TASKMANAGER_TASK), one for the
 # MiniCluster job.
@@ -103,9 +105,13 @@ def _begin_task(
     memory: int,
     task_spec: Dict[str, Any],
     layer_paths: List[str],
+    disk_request: Optional[Dict[str, Any]] = None,
 ) -> None:
     task = builder.begin_task(name).command(command).job_count(job_count).cpu_limit(cpu).memory_limit(memory)
-    if layer_paths:
+    if disk_request:
+        # The sandbox stays on the disk: Flink's local state must not count against the memory limit.
+        task_spec = {**task_spec, "disk_request": disk_request}
+    elif layer_paths:
         task = task.tmpfs_path(".")
     task.copy_files(True).spec(task_spec).end_task()
 
@@ -161,6 +167,10 @@ def build_vanilla_operation_spec(
     environment.update(job_environment(job_command, config, service_name, cluster.flink_options))
     if unpack_squashfs_layers:
         environment[FLYT_SQUASHFS_LAYERS_ENV] = " ".join(posixpath.basename(p) for p in unpack_squashfs_layers)
+    if operation_params.flink_plugin_paths:
+        environment[FLYT_FLINK_PLUGINS_ENV] = " ".join(
+            posixpath.basename(p) for p in operation_params.flink_plugin_paths
+        )
     if config.runtime_python_version.strip():
         environment[FLYT_PYTHON_VERSION_ENV] = config.runtime_python_version.strip()
     environment.update(config.extra_environment)
@@ -205,6 +215,7 @@ def build_vanilla_operation_spec(
             # Not a gang task: a lost TaskManager is restarted alone and Flink restarts the job.
             task_spec={**common_task_spec, "environment": {**environment, FLYT_ROLE_ENV: TASKMANAGER_TASK}},
             layer_paths=operation_params.layer_paths,
+            disk_request=resources.taskmanager_size.disk_request,
         )
     else:
         _begin_task(
@@ -216,6 +227,7 @@ def build_vanilla_operation_spec(
             memory=cluster.memory,
             task_spec=common_task_spec,
             layer_paths=operation_params.layer_paths,
+            disk_request=cluster.disk_request,
         )
 
     # A job whose script ended with an error fails the operation at once; any other failure has the whole budget.

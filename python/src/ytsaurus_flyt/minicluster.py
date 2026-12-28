@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional
 
 from ytsaurus_flyt.flink_conf import (
     DEFAULT_PARALLELISM_KEY,
@@ -34,10 +34,11 @@ def minicluster_flink_config(size: WorkerSize, user: Mapping[str, str]) -> Dict[
 
 @dataclass(frozen=True)
 class MiniCluster:
-    """The MiniCluster YT job: its cpu, its container (``memory``) and its ``config.yaml``."""
+    """The MiniCluster YT job: its cpu, its container (``memory``), its disk and its ``config.yaml``."""
 
     cpu: int
     memory: int
+    disk_request: Optional[Dict[str, Any]]
     flink_config: Dict[str, str]
     flink_options: Dict[str, str]
     """The user's Flink options the job was resolved from."""
@@ -51,6 +52,7 @@ def minicluster(user: Optional[Mapping[str, str]] = None) -> MiniCluster:
     return MiniCluster(
         cpu=size.cpu,
         memory=size.memory,
+        disk_request=size.disk_request,
         flink_config=minicluster_flink_config(size, user),
         flink_options=dict(user),
     )

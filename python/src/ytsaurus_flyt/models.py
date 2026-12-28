@@ -73,6 +73,8 @@ class OperationParams:
     pool: Optional[str] = None
     file_paths: List[str] = field(default_factory=list)
     layer_paths: List[str] = field(default_factory=list)
+    flink_plugin_paths: List[str] = field(default_factory=list)
+    """The JARs among ``file_paths`` that go to ``flink/plugins``, not to ``flink/lib``."""
     description: Optional[str] = None
     max_failed_job_count: Optional[int] = None
     acl: Optional[List[Dict[str, Any]]] = None

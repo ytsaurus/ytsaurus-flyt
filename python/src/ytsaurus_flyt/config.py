@@ -58,6 +58,11 @@ class FlytConfig:
     operation ``file_paths`` (staged into ``flink/lib``).
     """
 
+    flink_plugin_basenames: List[str] = field(default_factory=list)
+    """Basenames in :attr:`jar_scan_folder` of the JARs that are Flink plugins, e.g. ``flink-s3-fs-presto``: each one
+    goes to its own directory of ``flink/plugins`` instead of ``flink/lib``.
+    """
+
     # --- Service ---
     service_name: str = ""
     """Service name (wheel cache paths, logging)."""
@@ -190,6 +195,7 @@ class FlytConfig:
         self.job_yt_proxy = (self.job_yt_proxy or "").strip()
         self.sidecar_command = (self.sidecar_command or "").strip()
         self.runtime_jar_basenames = _string_list(self.runtime_jar_basenames)
+        self.flink_plugin_basenames = _string_list(self.flink_plugin_basenames)
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain dict (dataclass fields only)."""

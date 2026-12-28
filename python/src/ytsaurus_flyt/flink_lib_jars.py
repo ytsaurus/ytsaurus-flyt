@@ -1,9 +1,9 @@
-"""Resolve JARs from Cypress for Flink ``lib/`` (delivered as Vanilla ``file_paths``)."""
+"""Resolve JARs from Cypress for Flink ``lib/`` and ``plugins/`` (delivered as Vanilla ``file_paths``)."""
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional, Set
 
 from yt.wrapper import YtClient
@@ -19,6 +19,7 @@ _JAR_EXT = ".jar"
 @dataclass(frozen=True)
 class FlinkLibJarsResolveResult:
     yt_paths: List[str]
+    plugin_yt_paths: List[str] = field(default_factory=list)
 
 
 def _normalized_jar_basename(item: str) -> str:
@@ -33,7 +34,8 @@ def resolve_flink_lib_jars(
     config: FlytConfig,
     extra_basenames: Optional[List[str]] = None,
 ) -> FlinkLibJarsResolveResult:
-    """Latest JAR per basename under ``jar_scan_folder``: ``runtime_jar_basenames`` plus ``extra_basenames``."""
+    """Latest JAR per basename under ``jar_scan_folder``: ``runtime_jar_basenames`` plus ``extra_basenames``,
+    and ``flink_plugin_basenames`` as ``plugin_yt_paths``."""
     empty = FlinkLibJarsResolveResult([])
 
     jar_scan_folder = (config.jar_scan_folder or "").strip().rstrip("/")
@@ -44,6 +46,8 @@ def resolve_flink_lib_jars(
     basenames_to_resolve: Set[str] = {
         _normalized_jar_basename(item) for item in [*config.runtime_jar_basenames, *(extra_basenames or [])]
     }
+    plugin_basenames: Set[str] = {_normalized_jar_basename(item) for item in config.flink_plugin_basenames}
+    basenames_to_resolve |= plugin_basenames
     basenames_to_resolve.discard("")
 
     if not basenames_to_resolve:
@@ -53,6 +57,7 @@ def resolve_flink_lib_jars(
     logger.info("Resolving Flink lib JARs: %s", sorted(basenames_to_resolve))
 
     resolved_paths = []
+    plugin_paths = []
     all_jars_in_folder = list(yt_client.list(jar_scan_folder))
 
     for basename in basenames_to_resolve:
@@ -81,6 +86,6 @@ def resolve_flink_lib_jars(
         else:
             resolved_path = f"{jar_scan_folder}/{latest_jar_name}"
         logger.debug("Resolved %s to %s", basename, resolved_path)
-        resolved_paths.append(resolved_path)
+        (plugin_paths if basename in plugin_basenames else resolved_paths).append(resolved_path)
 
-    return FlinkLibJarsResolveResult(resolved_paths)
+    return FlinkLibJarsResolveResult(resolved_paths, plugin_paths)

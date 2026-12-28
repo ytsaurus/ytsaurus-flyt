@@ -35,7 +35,7 @@ Every TaskManager is sized like the MiniCluster job ([Sizing](flink-configuratio
 flyt's memory defaults, and when they apply, are in [Resources](flink-configuration.md#resources). Why they look the way they do:
 
 - The YT container is `*.memory.process.size`, so Flink's JVM overhead holds everything no JVM flag caps: the JVM's native memory and the rest of the container (bash, the discovery helper, a sidecar, the PyFlink driver on the JobManager, Python UDF workers above their managed budget).
-- Python UDF workers take managed memory (`python.fn-execution.memory.managed`); flyt jobs keep state on the heap, so managed memory is only their budget.
+- Python UDF workers take managed memory (`python.fn-execution.memory.managed`); flyt's default is state on the heap, so managed memory is only their budget; RocksDB gets more ([state](state.md#local-state-on-disk)).
 - Flink caps a TaskManager's direct memory, the MiniCluster job's included, at `framework.off-heap` (128m) plus `task.off-heap.size`, 0 by default in Flink; netty and gRPC buffers of the connectors need more, so flyt sets it to 1/8 of `process.size`.
 
 ## Flink configuration
@@ -53,7 +53,7 @@ How TaskManagers find the JobManager and how the gang operation restarts are des
 
 - A TaskManager polls for the JobManager up to `taskmanager.registration.timeout` (5 min; a value needs a unit, a bare number is milliseconds), then fails and is restarted by YT; every such failure counts toward `max_failed_job_count`, so raise both on a pool where scheduling the JobManager takes long; a JobManager that never gets scheduled fails the operation through that budget.
 - Flink restarts a failed job in the cluster with a growing backoff, 30 times in a row by default ([flyt's defaults](flink-configuration.md#flyts-defaults)); a job that still fails then reaches `FAILED`, the script ends with an error and the operation fails.
-- When the driver exits 0 (bounded sources finished, or the Flink job was cancelled or stopped through the REST API) the operation completes: the JobManager exits 0, and every TaskManager watches the JobManager job and exits 0 once it is completed; a TaskManager that starts after that exits 0 at once. All jobs end as completed, so YT keeps their stderr. flyt never re-runs a finished pipeline, restarting operations is the orchestrator's job. A script that ends with an error fails the operation ([launcher guide](launcher-guide.md#how-flyt-builds-the-operation)); a JobManager that exits non-zero for another reason restarts the whole cluster with a new incarnation.
+- When the driver exits 0 (bounded sources finished, or the Flink job was cancelled or stopped through the REST API) the operation completes: the JobManager exits 0, and every TaskManager watches the JobManager job and exits 0 once it is completed; a TaskManager that starts after that exits 0 at once. All jobs end as completed, so YT keeps their stderr. flyt never re-runs a finished pipeline, restarting operations is the orchestrator's job. A script that ends with an error fails the operation ([launcher guide](launcher-guide.md#how-flyt-builds-the-operation)); a JobManager that exits non-zero for another reason restarts the whole cluster with a new incarnation. How a stateful job recovers then: [state.md](state.md#recovery).
 - The Flink Web UI listens on port 27050 of the JobManager YT job. The job puts its address into the description of the
   operation (`Flink Web UI`), where the YT UI shows it, in `minicluster` mode as well; `flyt run` logs it when it waits for the operation.
 

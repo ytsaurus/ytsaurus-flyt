@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
 from ytsaurus_flyt.config import FlytConfig
-from ytsaurus_flyt.flink_conf import FLINK_REST_PORT, registration_timeout
+from ytsaurus_flyt.flink_conf import FLINK_REST_PORT, registration_timeout, restore_arguments
 from ytsaurus_flyt.run_scripts.user_script import SCRIPT_FAILED_EXIT_CODE
 
 # Application-mode roles; they are the Vanilla task names as well.
@@ -85,6 +85,7 @@ def build_run_script(
             {
                 "sidecar_command": shlex.quote(config.sidecar_command) if config.sidecar_command else "''",
                 "discovery_timeout": registration_timeout(flink_options or {}),
+                "restore_args": shlex.join(restore_arguments(flink_options or {})),
                 "script_failed_exit_code": SCRIPT_FAILED_EXIT_CODE,
             }
         )
