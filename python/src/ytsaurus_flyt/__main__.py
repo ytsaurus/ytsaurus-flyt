@@ -165,6 +165,13 @@ def profile_cli() -> None:
     help="Write editable resource settings for a stateless streaming job.",
 )
 @click.option(
+    "--extra-memory-mib",
+    type=click.IntRange(min=0),
+    default=0,
+    show_default=True,
+    help="Add MiB per YT job for tmpfs and extra processes. Requires --preset.",
+)
+@click.option(
     "--mode",
     type=click.Choice([mode.value for mode in ClusterMode], case_sensitive=False),
     help="Cluster mode to save. Presets default to minicluster. Application presets also size the JobManager.",
@@ -174,23 +181,25 @@ def profile_add(
     proxy: str,
     pool: str,
     preset: Optional[str],
+    extra_memory_mib: int,
     mode: Optional[str],
 ) -> None:
     """Create a profile of the proxy and the pool. If it is the first profile, it becomes active.
 
-    Use eco-filter for selective filters or light writes, eco-transform for
-    full documents, and eco-transform-tmpfs when sandbox files and extra
-    processes need another 1536 MiB per YT job. See docs/resource-presets.md.
+    Use eco-small for selective filters or light writes and eco-medium for
+    higher output rates. See docs/resource-presets.md for sizing examples.
 
     Versions and layer directories come from the cluster environment (flyt environment publish) or are added
     to the profile by hand.
     """
     if profile_yaml_path(name).exists():
         raise click.ClickException(f"Profile already exists: {name!r}")
+    if extra_memory_mib and not preset:
+        raise click.UsageError("--extra-memory-mib requires --preset")
     profile: Dict[str, Any] = {"proxy": proxy, "pool": pool}
     if preset:
         topology = ClusterMode(mode) if mode else ClusterMode.MINICLUSTER
-        profile["flink_config"] = RESOURCE_PRESETS[preset].flink_config(topology)
+        profile["flink_config"] = RESOURCE_PRESETS[preset].flink_config(topology, extra_memory_mib=extra_memory_mib)
     elif mode:
         profile["flink_config"] = {FLYT_CLUSTER_MODE_KEY: mode}
     save_profile_dict(name, profile)

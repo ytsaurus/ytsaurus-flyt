@@ -264,13 +264,10 @@ def test_profile_add_writes_the_proxy_and_the_pool(monkeypatch, tmp_path: Path):
 
 
 @pytest.mark.parametrize(
-    "preset,memory,task_off_heap,extra",
-    [
-        ("eco-filter", 1024, "96m", 0),
-        ("eco-transform", 1280, "160m", 0),
-        ("eco-transform-tmpfs", 2816, "160m", 1536),
-    ],
+    "preset,memory,task_off_heap",
+    [("eco-small", 1024, "96m"), ("eco-medium", 1280, "160m")],
 )
+@pytest.mark.parametrize("extra", [0, 1536])
 @pytest.mark.parametrize("application", [False, True])
 def test_profile_add_preset(monkeypatch, tmp_path, preset, memory, task_off_heap, extra, application):
     from ytsaurus_flyt.application import ApplicationCluster
@@ -282,6 +279,8 @@ def test_profile_add_preset(monkeypatch, tmp_path, preset, memory, task_off_heap
 
     monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
     args = ["profile", "add", "events", "--proxy", "http://x", "--pool", "streaming", "--preset", preset]
+    if extra:
+        args += ["--extra-memory-mib", str(extra)]
     if application:
         args += ["--mode", "application"]
     result = CliRunner().invoke(cli, args, catch_exceptions=False)
@@ -300,10 +299,10 @@ def test_profile_add_preset(monkeypatch, tmp_path, preset, memory, task_off_heap
         assert cluster.flink_config["jobmanager.memory.jvm-overhead.max"] == f"{320 + extra}m"
         assert resources.taskmanager_count == 1
         assert resources.taskmanager_size.cpu == 1
-        assert resources.taskmanager_size.memory == memory * MIB
+        assert resources.taskmanager_size.memory == (memory + extra) * MIB
     else:
         assert isinstance(cluster, MiniCluster)
-        assert (cluster.cpu, cluster.memory) == (1, memory * MIB)
+        assert (cluster.cpu, cluster.memory) == (1, (memory + extra) * MIB)
     assert cluster.flink_config["env.java.opts.all"] == "-XX:+UseSerialGC"
     assert cluster.flink_config["taskmanager.memory.managed.size"] == "16m"
     assert "taskmanager.memory.managed.fraction" not in cluster.flink_config
@@ -316,6 +315,15 @@ def test_profile_add_preset(monkeypatch, tmp_path, preset, memory, task_off_heap
     )
     assert cluster.flink_config["taskmanager.memory.task.off-heap.size"] == task_off_heap
     assert cluster.flink_config["parallelism.default"] == "1"
+
+
+def test_profile_add_extra_memory_requires_preset(monkeypatch, tmp_path):
+    monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
+    args = ["profile", "add", "events", "--proxy", "http://x", "--extra-memory-mib", "512"]
+    result = CliRunner().invoke(cli, args, catch_exceptions=False)
+    assert result.exit_code == 2
+    assert "--extra-memory-mib requires --preset" in result.output
+    assert not (tmp_path / "profiles" / "events.yaml").exists()
 
 
 def test_profile_add_mode_alone_keeps_cluster_sizes(monkeypatch, tmp_path):
