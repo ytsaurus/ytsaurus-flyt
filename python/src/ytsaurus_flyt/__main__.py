@@ -33,6 +33,7 @@ from ytsaurus_flyt.layer_builder import (
     ensure_user_deps_layer,
     flyt_is_under_development,
 )
+from ytsaurus_flyt.presets import RESOURCE_PRESETS
 from ytsaurus_flyt.profiles import (
     DEFAULT_ENVIRONMENT_PATH,
     apply_environment,
@@ -158,19 +159,43 @@ def profile_cli() -> None:
 @click.argument("name")
 @click.option("--proxy", required=True, help="YT HTTP proxy URL.")
 @click.option("--pool", default="default", show_default=True)
+@click.option(
+    "--preset",
+    type=click.Choice(list(RESOURCE_PRESETS)),
+    help="Write editable resource settings for a stateless streaming job.",
+)
+@click.option(
+    "--mode",
+    type=click.Choice([mode.value for mode in ClusterMode], case_sensitive=False),
+    help="Cluster mode to save. Presets default to minicluster. Application presets also size the JobManager.",
+)
 def profile_add(
     name: str,
     proxy: str,
     pool: str,
+    preset: Optional[str],
+    mode: Optional[str],
 ) -> None:
     """Create a profile of the proxy and the pool. If it is the first profile, it becomes active.
+
+    Choose a preset by comparing your stream with these Nexmark examples.
+
+    \b
+    eco-filter     Selective filter    3.85 MB/s in, 0.005 MB/s out
+    eco-transform  Price conversion    2.40 MB/s in, 1.33 MB/s out
 
     Versions and layer directories come from the cluster environment (flyt environment publish) or are added
     to the profile by hand.
     """
     if profile_yaml_path(name).exists():
         raise click.ClickException(f"Profile already exists: {name!r}")
-    save_profile_dict(name, {"proxy": proxy, "pool": pool})
+    profile: Dict[str, Any] = {"proxy": proxy, "pool": pool}
+    if preset:
+        topology = ClusterMode(mode) if mode else ClusterMode.MINICLUSTER
+        profile["flink_config"] = RESOURCE_PRESETS[preset].flink_config(topology)
+    elif mode:
+        profile["flink_config"] = {FLYT_CLUSTER_MODE_KEY: mode}
+    save_profile_dict(name, profile)
     names = list_profile_names()
     if len(names) == 1 or not read_active_profile_name():
         write_active_profile_name(name)

@@ -263,6 +263,61 @@ def test_profile_add_writes_the_proxy_and_the_pool(monkeypatch, tmp_path: Path):
     assert profile == {"proxy": "http://x", "pool": "default"}
 
 
+@pytest.mark.parametrize(
+    "preset,cpu,memory,task_off_heap",
+    [
+        ("eco-filter", 1, 1536, "128m"),
+        ("eco-transform", 2, 2048, "256m"),
+    ],
+)
+@pytest.mark.parametrize("application", [False, True])
+def test_profile_add_preset(monkeypatch, tmp_path, preset, cpu, memory, task_off_heap, application):
+    from ytsaurus_flyt.application import ApplicationCluster
+    from ytsaurus_flyt.flink_conf import flink_config_warnings
+    from ytsaurus_flyt.minicluster import MiniCluster
+    from ytsaurus_flyt.models import MIB
+    from ytsaurus_flyt.profiles import load_profile_dict, profile_dict_to_flyt_config
+    from ytsaurus_flyt.spec import resolve_flink_cluster
+
+    monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
+    args = ["profile", "add", "events", "--proxy", "http://x", "--pool", "streaming", "--preset", preset]
+    if application:
+        args += ["--mode", "application"]
+    result = CliRunner().invoke(cli, args, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    profile = load_profile_dict("events")
+    assert set(profile) == {"proxy", "pool", "flink_config"}
+    assert (profile["proxy"], profile["pool"]) == ("http://x", "streaming")
+    config = profile_dict_to_flyt_config(profile)
+    assert not flink_config_warnings(config.flink_config)
+    cluster = resolve_flink_cluster(config)
+    if application:
+        assert isinstance(cluster, ApplicationCluster)
+        resources = cluster.resources
+        assert (resources.jobmanager_cpu, resources.jobmanager_process_memory) == (1, 1280 * MIB)
+        assert resources.taskmanager_count == 1
+        assert resources.taskmanager_size.cpu == cpu
+        assert resources.taskmanager_size.memory == memory * MIB
+    else:
+        assert isinstance(cluster, MiniCluster)
+        assert (cluster.cpu, cluster.memory) == (cpu, memory * MIB)
+    assert cluster.flink_config["env.java.opts.all"] == "-XX:+UseSerialGC"
+    assert cluster.flink_config["taskmanager.memory.managed.size"] == "16m"
+    assert "taskmanager.memory.managed.fraction" not in cluster.flink_config
+    assert cluster.flink_config["taskmanager.memory.jvm-overhead.min"] == "512m"
+    assert cluster.flink_config["taskmanager.memory.task.off-heap.size"] == task_off_heap
+    assert cluster.flink_config["parallelism.default"] == str(cpu)
+
+
+def test_profile_add_mode_alone_keeps_cluster_sizes(monkeypatch, tmp_path):
+    monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
+    args = ["profile", "add", "p", "--proxy", "http://x", "--mode", "application"]
+    result = CliRunner().invoke(cli, args, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    profile = yaml.safe_load((tmp_path / "profiles" / "p.yaml").read_text(encoding="utf-8"))
+    assert profile["flink_config"] == {"flyt.cluster-mode": "application"}
+
+
 def test_run_detach_short_flag_maps_to_sync_false(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("FLYT_CONFIG_DIR", str(tmp_path))
     _write_profile(tmp_path, "p1")

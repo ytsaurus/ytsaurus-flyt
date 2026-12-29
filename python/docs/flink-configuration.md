@@ -48,6 +48,8 @@ Both modes, overridable:
 
 ## Sizing
 
+For stateless streams, `flyt profile add --preset` writes a [low-memory starting configuration](resource-presets.md) for the selected workload and cluster mode.
+
 The Flink configuration is the only way to size a job. A TaskManager, and the single MiniCluster job in `minicluster` mode, is sized by `flyt.taskmanager.cpu.cores` and `taskmanager.memory.process.size`, plus any other `taskmanager.memory.*` key; without them it gets flyt's defaults ([Resources](#resources)). The same size applies in both modes, so a pipeline can be compared between them with one flag: `--mode application` with one TaskManager gives about the resources of the MiniCluster job, plus a small JobManager. Every container is its Flink JVM's `*.memory.process.size`.
 
 ```bash
