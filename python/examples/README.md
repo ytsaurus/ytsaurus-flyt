@@ -6,7 +6,7 @@ The wordcount and Java UDF profiles build flyt's own base layer, which the jobs 
 
 | Path | Notes |
 |------|-------|
-| [profiles/](profiles/README.md) | Low-memory YAML profiles for stateless streams in MiniCluster and application mode |
+| [profiles/](profiles/README.md) | Low-memory profiles for small data streams in MiniCluster and application mode |
 | [simple_wordcount/](simple_wordcount/) | Datagen and print; [profile.yaml](simple_wordcount/profile.yaml) |
 | [simple_java_udf/](simple_java_udf/) | PyFlink + Java `ScalarFunction` JAR (Gradle); [profile.yaml](simple_java_udf/profile.yaml) |
 | [simple_sql/](simple_sql/) | Flink SQL script run with `flyt run script.sql`, no Python |

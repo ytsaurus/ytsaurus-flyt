@@ -39,7 +39,7 @@ flyt profile select <name>
 Commands use the active profile unless you pass `--profile` or set `FLYT_PROFILE`.
 For proxy/pool, precedence: CLI flags > env vars (`FLYT_PROXY` / `YT_PROXY` / `FLYT_POOL` / `YT_POOL`) > profile.
 
-For stateless streams, [import a low-memory profile](examples/profiles/README.md). Both `eco-small` (1,024 MiB) and `eco-medium` (1,280 MiB) use one CPU per worker.
+For small data streams, [choose and import a low-memory profile](examples/profiles/README.md) based on your input and output rates.
 
 ### Example YAML
 

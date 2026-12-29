@@ -1,19 +1,21 @@
-# Low-memory profiles for stateless streams
+# Low-memory profiles for small data streams
 
-Choose by typical input and output rates for full-document writes. Selective filters can handle more input.
+Choose the closest match to your pipeline's typical input and output rates. Each worker uses 1 CPU.
 
-| Profile | Input → output (MB/s) | RAM per worker | MiniCluster | Application |
-|---|---:|---:|---|---|
-| `eco-small` | 0.1 → 0.12 | 1,024 MiB | [YAML](minicluster/eco-small.yaml) | [YAML](application/eco-small.yaml) |
-| `eco-medium` | 1 → 1.3 | 1,280 MiB | [YAML](minicluster/eco-medium.yaml) | [YAML](application/eco-medium.yaml) |
+| Profile | Example workload | Input → output (MB/s) | RAM per worker | YAML |
+|---|---|---:|---:|---|
+| `eco-small` | Forward events to a YT table | 0.1 → 0.12 | 1,024 MiB | [MiniCluster](minicluster/eco-small.yaml) · [Application](application/eco-small.yaml) |
+| `eco-medium` | Convert JSON documents to YSON and write them to YT | 1 → 1.3 | 1,280 MiB | [MiniCluster](minicluster/eco-medium.yaml) · [Application](application/eco-medium.yaml) |
 
-Each worker uses 1 CPU. Application mode adds a JobManager with 1 CPU and 896 MiB.
+## Use a profile
 
-Set `YT_PROXY` and `YT_POOL` and configure the [cluster environment](../../README.md#cluster-environment). From `python/`, import the profile under a new name.
+Set `YT_PROXY` and `YT_POOL` for your [cluster environment](../../README.md#cluster-environment). From `python/`, import the YAML for your mode under a new name.
 
 ```bash
 flyt profile import examples/profiles/minicluster/eco-small.yaml --as events --proxy "$YT_PROXY" --pool "$YT_POOL"
-flyt --profile events validate
 ```
 
-YT counts tmpfs against the container limit. For each affected role, add its usage to `memory.process.size`, `memory.jvm-overhead.min` and `memory.jvm-overhead.max`. Check that lag clears after bursts and checkpoints complete.
+If no profile is active, Flyt selects the imported profile automatically.
+
+- For one run, use `flyt --profile events run pipeline.py`.
+- To make it the default, run `flyt profile select events`. Then use `flyt run pipeline.py`.
