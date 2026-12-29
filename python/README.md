@@ -39,18 +39,11 @@ flyt profile select <name>
 Commands use the active profile unless you pass `--profile` or set `FLYT_PROFILE`.
 For proxy/pool, precedence: CLI flags > env vars (`FLYT_PROXY` / `YT_PROXY` / `FLYT_POOL` / `YT_POOL`) > profile.
 
-### Low-memory profiles for stateless streams
-
-[Choose a preset](docs/resource-presets.md) by typical input and output rates and how quickly the job must catch up after bursts. For full-document writes, start with `eco-small` around 0.1 MB/s in and 0.12 MB/s out, or `eco-medium` around 1 MB/s in and 1.3 MB/s out.
-
-```bash
-flyt profile add events --proxy "$YT_PROXY" --preset eco-small
-flyt profile add orders --proxy "$YT_PROXY" --preset eco-medium --mode application
-```
+For stateless streams, [import a low-memory profile](examples/profiles/README.md). Both `eco-small` (1,024 MiB) and `eco-medium` (1,280 MiB) use one CPU per worker.
 
 ### Example YAML
 
-By default `flyt profile add` writes `proxy` and `pool`. The optional `--preset` and `--mode` flags write editable `flink_config` options. A profile takes any `FlytConfig` field. Versions and layer directories come from the [cluster environment](#cluster-environment) or the profile.
+`flyt profile add` writes `proxy` and `pool`; a profile takes any `FlytConfig` field. Versions and layer directories come from the [cluster environment](#cluster-environment), or are set here on a cluster that has none:
 
 ```yaml
 proxy: http://localhost:50005
