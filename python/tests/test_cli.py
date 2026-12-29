@@ -264,14 +264,15 @@ def test_profile_add_writes_the_proxy_and_the_pool(monkeypatch, tmp_path: Path):
 
 
 @pytest.mark.parametrize(
-    "preset,cpu,memory,task_off_heap",
+    "preset,memory,task_off_heap,extra",
     [
-        ("eco-filter", 1, 1536, "128m"),
-        ("eco-transform", 2, 2048, "256m"),
+        ("eco-filter", 1024, "96m", 0),
+        ("eco-transform", 1280, "160m", 0),
+        ("eco-transform-tmpfs", 2816, "160m", 1536),
     ],
 )
 @pytest.mark.parametrize("application", [False, True])
-def test_profile_add_preset(monkeypatch, tmp_path, preset, cpu, memory, task_off_heap, application):
+def test_profile_add_preset(monkeypatch, tmp_path, preset, memory, task_off_heap, extra, application):
     from ytsaurus_flyt.application import ApplicationCluster
     from ytsaurus_flyt.flink_conf import flink_config_warnings
     from ytsaurus_flyt.minicluster import MiniCluster
@@ -294,19 +295,27 @@ def test_profile_add_preset(monkeypatch, tmp_path, preset, cpu, memory, task_off
     if application:
         assert isinstance(cluster, ApplicationCluster)
         resources = cluster.resources
-        assert (resources.jobmanager_cpu, resources.jobmanager_process_memory) == (1, 1280 * MIB)
+        assert (resources.jobmanager_cpu, resources.jobmanager_process_memory) == (1, (896 + extra) * MIB)
+        assert cluster.flink_config["jobmanager.memory.jvm-overhead.min"] == f"{320 + extra}m"
+        assert cluster.flink_config["jobmanager.memory.jvm-overhead.max"] == f"{320 + extra}m"
         assert resources.taskmanager_count == 1
-        assert resources.taskmanager_size.cpu == cpu
+        assert resources.taskmanager_size.cpu == 1
         assert resources.taskmanager_size.memory == memory * MIB
     else:
         assert isinstance(cluster, MiniCluster)
-        assert (cluster.cpu, cluster.memory) == (cpu, memory * MIB)
+        assert (cluster.cpu, cluster.memory) == (1, memory * MIB)
     assert cluster.flink_config["env.java.opts.all"] == "-XX:+UseSerialGC"
     assert cluster.flink_config["taskmanager.memory.managed.size"] == "16m"
     assert "taskmanager.memory.managed.fraction" not in cluster.flink_config
-    assert cluster.flink_config["taskmanager.memory.jvm-overhead.min"] == "512m"
+    assert cluster.flink_config["taskmanager.memory.jvm-overhead.min"] == f"{320 + extra}m"
+    assert cluster.flink_config["taskmanager.memory.jvm-overhead.max"] == f"{320 + extra}m"
+    assert (
+        cluster.flink_config["taskmanager.memory.network.min"]
+        == cluster.flink_config["taskmanager.memory.network.max"]
+        == "32m"
+    )
     assert cluster.flink_config["taskmanager.memory.task.off-heap.size"] == task_off_heap
-    assert cluster.flink_config["parallelism.default"] == str(cpu)
+    assert cluster.flink_config["parallelism.default"] == "1"
 
 
 def test_profile_add_mode_alone_keeps_cluster_sizes(monkeypatch, tmp_path):

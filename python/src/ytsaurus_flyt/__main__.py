@@ -178,11 +178,9 @@ def profile_add(
 ) -> None:
     """Create a profile of the proxy and the pool. If it is the first profile, it becomes active.
 
-    Choose a preset by comparing your stream with these Nexmark examples.
-
-    \b
-    eco-filter     Selective filter    3.85 MB/s in, 0.005 MB/s out
-    eco-transform  Price conversion    2.40 MB/s in, 1.33 MB/s out
+    Use eco-filter for selective filters or light writes, eco-transform for
+    full documents, and eco-transform-tmpfs when sandbox files and extra
+    processes need another 1536 MiB per YT job. See docs/resource-presets.md.
 
     Versions and layer directories come from the cluster environment (flyt environment publish) or are added
     to the profile by hand.

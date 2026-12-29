@@ -41,13 +41,15 @@ For proxy/pool, precedence: CLI flags > env vars (`FLYT_PROXY` / `YT_PROXY` / `F
 
 ### Low-memory profiles for stateless streams
 
-[Choose a preset](docs/resource-presets.md) by comparing your input and output with Nexmark. Start with `eco-filter` for selective filtering like Q2 (3.85 MB/s in, 0.005 MB/s out) or `eco-transform` for per-row conversion like Q1 (2.40 MB/s in, 1.33 MB/s out).
+[Choose a preset](docs/resource-presets.md) by input, output and sandbox size. Local PyFlink runs wrote to dynamic YT tables at 3.85 → 0.006 MB/s for a selective filter and 3.06 → 3.21 MB/s for two full-document streams. Each used one CPU.
 
 ```bash
 flyt profile add errors --proxy "$YT_PROXY" --preset eco-filter
-flyt profile add orders --proxy "$YT_PROXY" --preset eco-transform --mode application
-flyt profile show orders
+flyt profile add orders --proxy "$YT_PROXY" --preset eco-transform
+flyt profile add packaged --proxy "$YT_PROXY" --preset eco-transform-tmpfs
 ```
+
+By default `flyt profile add` writes `proxy` and `pool`. The optional `--preset` and `--mode` flags write editable `flink_config` options. A profile takes any `FlytConfig` field. Versions and layer directories come from the [cluster environment](#cluster-environment), or are set here on a cluster that has none.
 
 ### Example YAML
 
